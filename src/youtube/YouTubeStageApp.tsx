@@ -41,6 +41,8 @@ const FOLIA_URL = 'https://github.com/chthollyphile/folia-major';
 const SAMPLE = 'https://music.youtube.com/watch?v=YQHsXMglC9A';
 const EMPTY_SPECTRUM = new Uint8Array(0);
 
+const DEBUG = typeof location !== 'undefined' && /[?&]debug\b/.test(location.search);
+
 const store = {
   get<T>(k: string, d: T): T {
     try { const v = localStorage.getItem(`ls:${k}`); return v == null ? d : (JSON.parse(v) as T); } catch { return d; }
@@ -75,7 +77,27 @@ const I = {
   lyrics: 'M4 5h16v2H4zm0 4h16v2H4zm0 4h10v2H4zm0 4h7v2H4zm13-4v6.3a2.5 2.5 0 1 1-2-2.4V13z',
   full: 'M4 4h6v2H6v4H4zm10 0h6v6h-2V6h-4zM4 14h2v4h4v2H4zm14 0h2v6h-6v-2h4z',
   video: 'M3 6h13v12H3zm14 4 4-3v10l-4-3z',
+  sync: 'M11 2h2v3h-2zM4.2 5.6l1.4-1.4 2.1 2.1-1.4 1.4zM16.3 6.3l2.1-2.1 1.4 1.4-2.1 2.1zM12 8a6 6 0 1 1 0 12 6 6 0 0 1 0-12zm-1 2v4.6l3.6 2.1 1-1.7-2.6-1.5V10z',
 };
+
+// Each song's own timing correction is remembered. The last few are also used as the starting
+// point for songs not corrected yet: if most songs needed the lyrics +0.3s later (headphones, the
+// desktop app's reporting), a new song starts at +0.3s too.
+const OFF_HISTORY = 'offHistory';
+const learnedOffset = () => {
+  const hist = store.get<{ id: string; v: number }[]>(OFF_HISTORY, []);
+  if (hist.length < 2) return 0;
+  const vals = hist.map((h) => h.v).sort((a, b) => a - b);
+  const mid = vals.length % 2 ? vals[(vals.length - 1) / 2] : (vals[vals.length / 2 - 1] + vals[vals.length / 2]) / 2;
+  const r = Math.round(mid * 20) / 20;
+  return Math.abs(r) < 0.1 ? 0 : r;
+};
+const rememberOffset = (id: string, v: number) => {
+  const hist = store.get<{ id: string; v: number }[]>(OFF_HISTORY, []).filter((h) => h.id !== id);
+  hist.push({ id, v });
+  store.set(OFF_HISTORY, hist.slice(-8));
+};
+const songOffset = (id: string) => store.get(`off:${id}`, learnedOffset());
 
 const YouTubeStageApp: React.FC = () => {
   const { t } = useTranslation();
@@ -122,6 +144,10 @@ const YouTubeStageApp: React.FC = () => {
   const [audioDelay, setAudioDelay] = useState(() => store.get('audioDelay', 0));
   const delayRef = useRef(0);
   delayRef.current = audioDelay;
+  // The song's own time (before any correction), kept up to date every frame for 对时.
+  const songTimeRef = useRef(0);
+  // For checking the timing in tests (?debug only).
+  if (DEBUG) (window as any).__lsSongTime = () => songTimeRef.current;
   const lyricTokenRef = useRef(0);
   const [finderTrack, setFinderTrack] = useState('');
   const [finderArtist, setFinderArtist] = useState('');
@@ -244,7 +270,7 @@ const YouTubeStageApp: React.FC = () => {
   const onNewVideo = useCallback(async (id: string) => {
     videoIdRef.current = id;
     setVideoId(id);
-    setOffset(store.get(`off:${id}`, 0));
+    setOffset(songOffset(id));
     setMsg('');
     const p = playerRef.current;
     let d: any = {};
@@ -322,6 +348,7 @@ const YouTubeStageApp: React.FC = () => {
       const p = playerRef.current;
       if (sourceRef.current === 'desktop') {
         const time = desktopClockRef.current.now(now);
+        songTimeRef.current = time;
         const lyricTime = time - offsetRef.current - delayRef.current;
         currentTime.set(lyricTime);
         const ls = linesRef.current;
@@ -333,6 +360,7 @@ const YouTubeStageApp: React.FC = () => {
         if (raw !== c.apiTime) { c.apiTime = raw; c.at = now; }
         const rate = p.getPlaybackRate?.() || 1;
         const time = c.playing ? c.apiTime + Math.min(1, (now - c.at) / 1000) * rate : c.apiTime;
+        songTimeRef.current = time;
         const lyricTime = time - offsetRef.current - delayRef.current;
         currentTime.set(lyricTime);
         const ls = linesRef.current;
@@ -415,13 +443,54 @@ const YouTubeStageApp: React.FC = () => {
     if (p.getPlayerState() === 1) p.pauseVideo(); else p.playVideo();
   }, []);
 
-  const bumpOffset = (d: number) => {
-    setOffset((o) => {
-      const n = Math.round((o + d) * 10) / 10;
-      if (videoIdRef.current) store.set(`off:${videoIdRef.current}`, n);
-      return n;
-    });
-  };
+  const saveOffset = useCallback((n: number) => {
+    setOffset(n);
+    const id = videoIdRef.current;
+    if (id) { store.set(`off:${id}`, n); rememberOffset(id, n); }
+  }, []);
+  const bumpOffset = (d: number) => saveOffset(Math.round((offsetRef.current + d) * 100) / 100);
+
+  // ---------- 对时: tap the moment a line starts being sung ----------
+  const [syncing, setSyncing] = useState(false);
+  const [syncNote, setSyncNote] = useState('');
+  const syncingRef = useRef(false);
+  syncingRef.current = syncing;
+  const syncTapsRef = useRef<number[]>([]);
+  const syncTimerRef = useRef(0);
+  const endSync = useCallback(() => { setSyncing(false); window.clearTimeout(syncTimerRef.current); }, []);
+  const startSync = useCallback(() => {
+    syncTapsRef.current = [];
+    setSyncNote('');
+    setPanel('none');
+    setSyncing(true);
+    window.clearTimeout(syncTimerRef.current);
+    syncTimerRef.current = window.setTimeout(() => setSyncing(false), 45000);
+  }, []);
+  const syncTap = useCallback(() => {
+    window.clearTimeout(syncTimerRef.current);
+    syncTimerRef.current = window.setTimeout(() => setSyncing(false), 45000);
+    const ls = linesRef.current;
+    if (!ls.length) { setSyncNote('这首歌还没有歌词，没法对时'); return; }
+    // When the tap lands, the line started a moment ago: people press a little after they hear it.
+    const heard = songTimeRef.current - 0.12 - delayRef.current;
+    const shown = heard - offsetRef.current; // where the lyrics think that moment is
+    let best: Line | null = null;
+    let bestGap = Infinity;
+    for (const l of ls) {
+      if (!l.fullText?.trim()) continue;
+      const gap = Math.abs(l.startTime - shown);
+      if (gap < bestGap) { bestGap = gap; best = l; }
+    }
+    if (!best || bestGap > 4) { setSyncNote('附近没有要唱的句子，等下一句开始唱时再点'); return; }
+    const taps = [...syncTapsRef.current, heard - best.startTime].slice(-3);
+    syncTapsRef.current = taps;
+    const sorted = [...taps].sort((a, b) => a - b);
+    const mid = sorted.length === 2 ? (sorted[0] + sorted[1]) / 2 : sorted[Math.floor(sorted.length / 2)];
+    const n = Math.round(mid * 20) / 20;
+    saveOffset(n);
+    const how = Math.abs(n) < 0.05 ? '刚好对齐' : n > 0 ? `歌词往后推了 ${n.toFixed(2)} 秒` : `歌词提前了 ${(-n).toFixed(2)} 秒`;
+    setSyncNote(`${how}（已记住）${taps.length < 3 ? '，再点一两句会更准' : ''}`);
+  }, [saveOffset]);
 
   // Fade the lyrics out, swap the style while they are dark, fade back in.
   const [switching, setSwitching] = useState(false);
@@ -602,7 +671,7 @@ const YouTubeStageApp: React.FC = () => {
     if (song.videoId === videoIdRef.current) return;
     videoIdRef.current = song.videoId;
     setVideoId(song.videoId);
-    setOffset(store.get(`off:${song.videoId}`, 0));
+    setOffset(songOffset(song.videoId));
     setTitle(song.title || '');
     setAuthor(song.artist || '');
     document.title = song.title ? `${song.title} · 歌词舞台` : '歌词舞台';
@@ -826,12 +895,13 @@ const YouTubeStageApp: React.FC = () => {
       const target = e.target as HTMLElement;
       if (e.key === 'Escape') { setPanel('none'); return; }
       if (target.closest('input, button, textarea')) return;
+      if (syncingRef.current && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); syncTap(); return; }
       if (e.key === ' ') { e.preventDefault(); togglePlay(); }
       else if (e.key === 'f' || e.key === 'F') toggleFullscreen();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [togglePlay, toggleFullscreen]);
+  }, [togglePlay, toggleFullscreen, syncTap]);
 
   useEffect(() => {
     const wake = () => {
@@ -1047,6 +1117,16 @@ const YouTubeStageApp: React.FC = () => {
         </section>
       )}
 
+      {syncing && !WALLPAPER && (
+        <div className="ls-sync" role="dialog" aria-label="对时">
+          <p>{syncNote || '听到新的一句刚开始唱的瞬间，点“现在”（或按空格）。点两三句会更准。'}</p>
+          <div className="ls-sync-row">
+            <button type="button" className="ls-sync-tap" onClick={syncTap} autoFocus>现在</button>
+            <button type="button" className="ls-chip" onClick={endSync}>完成</button>
+          </div>
+        </div>
+      )}
+
       {panel === 'lyrics' && (
         <section className="ls-panel" aria-label="歌词">
           <h2>歌词</h2>
@@ -1056,11 +1136,15 @@ const YouTubeStageApp: React.FC = () => {
                 : lyricKind === 'estimated' ? '这首歌只找到了不带时间的歌词，时间是按歌曲长度估算的'
                   : '这首歌还没有歌词'}
           </p>
+          <div className="ls-row">
+            <button type="button" className="ls-primary" onClick={startSync}>对时：跟着歌声点一下</button>
+          </div>
+          <p>字早了或晚了，就点“对时”，然后在听到新的一句刚开始唱时点“现在”。这首歌会自动对齐并记住；对过几首之后，新歌也会先按你平时的偏差调好。</p>
           <div className="ls-offset">
             <span>这首歌</span>
             <button type="button" className="ls-chip" onClick={() => bumpOffset(-0.5)} aria-label="歌词提早 0.5 秒">−0.5</button>
             <button type="button" className="ls-chip" onClick={() => bumpOffset(-0.1)} aria-label="歌词提早 0.1 秒">−0.1</button>
-            <b>{offset > 0 ? '+' : ''}{offset.toFixed(1)} 秒</b>
+            <b>{offset > 0 ? '+' : ''}{offset.toFixed(2)} 秒</b>
             <button type="button" className="ls-chip" onClick={() => bumpOffset(0.1)} aria-label="歌词推迟 0.1 秒">+0.1</button>
             <button type="button" className="ls-chip" onClick={() => bumpOffset(0.5)} aria-label="歌词推迟 0.5 秒">+0.5</button>
           </div>
@@ -1145,6 +1229,7 @@ const YouTubeStageApp: React.FC = () => {
             <button type="button" className={`ls-tool${panel === 'connect' ? ' on' : ''}${source === 'desktop' ? ' live' : ''}`} onClick={() => setPanel(panel === 'connect' ? 'none' : 'connect')}><Icon d={I.link} /><span>{source === 'desktop' ? '电脑版' : '连接'}</span></button>
             <button type="button" className={`ls-tool${panel === 'modes' ? ' on' : ''}`} onClick={() => setPanel(panel === 'modes' ? 'none' : 'modes')}><Icon d={I.modes} /><span>动画</span></button>
             <button type="button" className={`ls-tool${panel === 'lyrics' ? ' on' : ''}`} onClick={() => setPanel(panel === 'lyrics' ? 'none' : 'lyrics')}><Icon d={I.lyrics} /><span>歌词</span></button>
+            <button type="button" className={`ls-tool${syncing ? ' on' : ''}`} onClick={() => (syncing ? endSync() : startSync())}><Icon d={I.sync} /><span>对时</span></button>
 {source === 'web' && (
             <button type="button" className="ls-tool" onClick={() => { const v = !videoSmall; setVideoSmall(v); store.set('videoSmall', v); }}><Icon d={I.video} /><span>{videoSmall ? '大视频' : '小视频'}</span></button>
             )}
