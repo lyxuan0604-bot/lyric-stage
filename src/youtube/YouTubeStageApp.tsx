@@ -20,6 +20,7 @@ import { ExpiredError, GOOGLE_CLIENT_ID, QuotaError, listMyPlaylists, listPlayli
 import { FLAIR_LABEL, analyseSong, intensityFor, type Flair } from './songMood';
 import FxOverlay from './FxOverlay';
 import { prefetchLyricStyles } from './prefetchModes';
+import { DesktopClock } from './desktopClock';
 import WallPage, { type WallTab } from './WallPage';
 import { DESKTOP_DEFAULT_PORT, DesktopError, DesktopLink, type DesktopEvent, type DesktopSong, type PickSong } from './desktop';
 
@@ -153,7 +154,7 @@ const YouTubeStageApp: React.FC = () => {
   const [desktopPort, setDesktopPort] = useState(() => store.get('desktopPort', DESKTOP_DEFAULT_PORT));
   const [desktopQueue, setDesktopQueue] = useState<PickSong[]>([]);
   const [desktopCover, setDesktopCover] = useState<string | null>(null);
-  const desktopClockRef = useRef({ apiTime: 0, at: 0, playing: false, duration: 0 });
+  const desktopClockRef = useRef(new DesktopClock());
   const webListRef = useRef<PickSong[]>([]);
   const liveAudioRef = useRef<{ bins: number[]; at: number } | null>(null);
 
@@ -283,8 +284,7 @@ const YouTubeStageApp: React.FC = () => {
     const tick = (now: number) => {
       const p = playerRef.current;
       if (sourceRef.current === 'desktop') {
-        const c = desktopClockRef.current;
-        const time = c.playing ? c.apiTime + Math.min(1800, (now - c.at) / 1000) : c.apiTime;
+        const time = desktopClockRef.current.now(now);
         const lyricTime = time - offsetRef.current;
         currentTime.set(lyricTime);
         const ls = linesRef.current;
@@ -571,8 +571,11 @@ const YouTubeStageApp: React.FC = () => {
     const c = desktopClockRef.current;
     const now = performance.now();
     if (e.song) onDesktopSong(e.song);
-    if (typeof e.position === 'number') { c.apiTime = e.position; c.at = now; }
-    if (typeof e.isPlaying === 'boolean') { c.playing = e.isPlaying; setPlaying(e.isPlaying); }
+    if (typeof e.isPlaying === 'boolean' && e.isPlaying !== c.playing) { c.setPlaying(e.isPlaying, now); setPlaying(e.isPlaying); }
+    if (typeof e.position === 'number') {
+      if (e.type === 'VIDEO_CHANGED') c.set(e.position, now);
+      else c.report(e.position, now, e.type === 'POSITION_CHANGED');
+    }
     if (e.type === 'VIDEO_CHANGED') { void linkRef.current?.queue().then(setDesktopQueue).catch(() => {}); }
   }, [onDesktopSong]);
 
@@ -664,17 +667,10 @@ const YouTubeStageApp: React.FC = () => {
           // clock. One that moved is live: correct ours when it is clearly off (a seek).
           const moved = lastCount !== null && song.elapsedSeconds !== lastCount;
           lastCount = song.elapsedSeconds;
-          const predicted = c.playing ? c.apiTime + (asked - c.at) / 1000 : c.apiTime;
-          if ((moved || !c.playing) && Math.abs(predicted - song.elapsedSeconds) > 1.5) {
-            c.apiTime = song.elapsedSeconds; c.at = asked;
-          }
+          if (moved || !c.playing) c.report(song.elapsedSeconds, asked, false);
         }
         const isPlaying = !song.isPaused;
-        if (isPlaying !== c.playing) {
-          // Keep where our clock got to; the app's count may be the stale one.
-          c.apiTime = c.playing ? c.apiTime + (asked - c.at) / 1000 : c.apiTime; c.at = asked;
-          c.playing = isPlaying; setPlaying(isPlaying);
-        }
+        if (isPlaying !== c.playing) { c.setPlaying(isPlaying, asked); setPlaying(isPlaying); }
         onDesktopSong(song);
       }).catch(() => {}).finally(() => { busy = false; });
     }, 3000);
@@ -711,7 +707,8 @@ const YouTubeStageApp: React.FC = () => {
   }, [desktopFailed]);
   const seekAbs = useCallback((t: number) => {
     if (sourceRef.current === 'desktop') {
-      const c = desktopClockRef.current; c.apiTime = t; c.at = performance.now();
+      desktopClockRef.current.seekTo(t, performance.now());
+      setShownTime(t);
       void linkRef.current?.seekTo(t).catch(desktopFailed);
     } else playerRef.current?.seekTo(t, true);
   }, [desktopFailed]);
@@ -805,8 +802,7 @@ const YouTubeStageApp: React.FC = () => {
   useEffect(() => {
     const id = window.setInterval(() => {
       if (sourceRef.current === 'desktop') {
-        const c = desktopClockRef.current;
-        setShownTime(c.playing ? c.apiTime + Math.min(1800, (performance.now() - c.at) / 1000) : c.apiTime);
+        setShownTime(desktopClockRef.current.now(performance.now()));
         return;
       }
       const p = playerRef.current;
