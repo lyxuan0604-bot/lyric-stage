@@ -106,6 +106,8 @@ const YouTubeStageApp: React.FC = () => {
   const playerRef = useRef<any>(null);
   const [ready, setReady] = useState(false);
   const [playing, setPlaying] = useState(false);
+  const playingRef = useRef(false);
+  playingRef.current = playing;
   const [videoId, setVideoId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [author, setAuthor] = useState('');
@@ -462,6 +464,7 @@ const YouTubeStageApp: React.FC = () => {
     syncTapsRef.current = [];
     setSyncNote('');
     setPanel('none');
+    (document.activeElement as HTMLElement | null)?.blur?.();
     setSyncing(true);
     window.clearTimeout(syncTimerRef.current);
     syncTimerRef.current = window.setTimeout(() => setSyncing(false), 45000);
@@ -470,6 +473,7 @@ const YouTubeStageApp: React.FC = () => {
     window.clearTimeout(syncTimerRef.current);
     syncTimerRef.current = window.setTimeout(() => setSyncing(false), 45000);
     const ls = linesRef.current;
+    if (!playingRef.current) { setSyncNote('歌暂停着，先播放，听到新的一句开始唱时再点'); return; }
     if (!ls.length) { setSyncNote('这首歌还没有歌词，没法对时'); return; }
     // When the tap lands, the line started a moment ago: people press a little after they hear it.
     const heard = songTimeRef.current - 0.12 - delayRef.current;
@@ -681,10 +685,14 @@ const YouTubeStageApp: React.FC = () => {
     void loadLyricsFor(song.videoId, song.title || '', song.artist ? `${song.artist} - Topic` : '', song.songDuration || 0);
   }, [loadLyricsFor, remember]);
 
+  // When the app last said "playing" / "paused" itself. A reading asked for before that is older
+  // news and must not undo it (pause, and a reading that left just before says "playing").
+  const stateEventAtRef = useRef(0);
   const onDesktopEvent = useCallback((e: DesktopEvent) => {
     const c = desktopClockRef.current;
     const now = performance.now();
     if (e.song) onDesktopSong(e.song);
+    if (typeof e.isPlaying === 'boolean') stateEventAtRef.current = now;
     if (typeof e.isPlaying === 'boolean' && e.isPlaying !== c.playing) { c.setPlaying(e.isPlaying, now); setPlaying(e.isPlaying); }
     if (typeof e.position === 'number') {
       if (e.type === 'VIDEO_CHANGED') c.set(e.position, now);
@@ -781,10 +789,13 @@ const YouTubeStageApp: React.FC = () => {
           // clock. One that moved is live: correct ours when it is clearly off (a seek).
           const moved = lastCount !== null && song.elapsedSeconds !== lastCount;
           lastCount = song.elapsedSeconds;
-          if (moved || !c.playing) c.report(song.elapsedSeconds, asked, false);
+          // A reading asked for before the app's last play/pause message is out of date.
+          // A slow answer is too vague about when it was true, so only quick ones are used.
+          const quick = performance.now() - asked < 250;
+          if ((moved || !c.playing) && quick && asked > stateEventAtRef.current + 300) c.report(song.elapsedSeconds, asked, false);
         }
         const isPlaying = !song.isPaused;
-        if (isPlaying !== c.playing) { c.setPlaying(isPlaying, asked); setPlaying(isPlaying); }
+        if (isPlaying !== c.playing && asked > stateEventAtRef.current + 300) { c.setPlaying(isPlaying, asked); setPlaying(isPlaying); }
         onDesktopSong(song);
       }).catch(() => {}).finally(() => { busy = false; });
     }, 3000);
@@ -895,7 +906,7 @@ const YouTubeStageApp: React.FC = () => {
       const target = e.target as HTMLElement;
       if (e.key === 'Escape') { setPanel('none'); return; }
       if (target.closest('input, button, textarea')) return;
-      if (syncingRef.current && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); syncTap(); return; }
+      if (syncingRef.current && e.key === 'Enter') { e.preventDefault(); syncTap(); return; }
       if (e.key === ' ') { e.preventDefault(); togglePlay(); }
       else if (e.key === 'f' || e.key === 'F') toggleFullscreen();
     };
@@ -1119,9 +1130,9 @@ const YouTubeStageApp: React.FC = () => {
 
       {syncing && !WALLPAPER && (
         <div className="ls-sync" role="dialog" aria-label="对时">
-          <p>{syncNote || '听到新的一句刚开始唱的瞬间，点“现在”（或按空格）。点两三句会更准。'}</p>
+          <p>{syncNote || '听到新的一句刚开始唱的瞬间，点“现在”（或按回车）。点两三句会更准。'}</p>
           <div className="ls-sync-row">
-            <button type="button" className="ls-sync-tap" onClick={syncTap} autoFocus>现在</button>
+            <button type="button" className="ls-sync-tap" onClick={(e) => { syncTap(); e.currentTarget.blur(); }}>现在</button>
             <button type="button" className="ls-chip" onClick={endSync}>完成</button>
           </div>
         </div>

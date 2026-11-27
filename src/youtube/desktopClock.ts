@@ -21,7 +21,13 @@ export class DesktopClock {
   private holdUntil = 0;
   private slewUntil = 0;
 
+  // Never past the song's end: when a song finishes and nothing follows, the clock stops there.
   now(t: number) {
+    const v = this.run(t);
+    return this.duration > 0 ? Math.min(v, this.duration) : v;
+  }
+
+  private run(t: number) {
     if (!this.playing) return this.base;
     // A catch-up speed only lasts until the next report is due; after that, normal speed.
     if (this.rate !== 1 && t > this.slewUntil) {
@@ -74,7 +80,7 @@ export class DesktopClock {
     }
     if (!ticked) {
       // Somewhere inside second `position`.
-      const middle = position + (this.playing ? 0.5 : 0);
+      const middle = position + 0.5;
       if (Math.abs(current - middle) > SEEK) this.set(middle, t);
       else if (current < position - 0.25 || current > position + 1.25) this.steer(middle - current, t);
       return;
