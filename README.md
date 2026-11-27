@@ -2,7 +2,7 @@
 
 把 YouTube / YouTube Music 的歌曲或歌单链接贴进来播放，歌词用 [Folia](https://github.com/chthollyphile/folia-major) 的动画引擎显示。
 
-- 歌词来自免费的 [LRCLIB](https://lrclib.net)
+- 逐字歌词优先来自开源的 [AMLL TTML DB](https://amll.dev)，其次来自酷狗（经本站 `api/lyric-proxy.js` 中转，只转发酷狗歌词接口）；逐句歌词来自免费的 [LRCLIB](https://lrclib.net)
 - 可以用 Google 账号登录（只读权限），直接播放自己的 YouTube 歌单和点过喜欢的视频
 - 可以连接电脑上的 [th-ch YouTube Music 桌面版](https://github.com/th-ch/youtube-music)（打开它的 API Server 插件），用自己的账号放歌、搜歌，网页跟着显示歌词动画
 - 点歌界面使用 Folia 的封面墙（Lattice）

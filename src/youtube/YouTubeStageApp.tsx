@@ -22,6 +22,7 @@ import FxOverlay from './FxOverlay';
 import { prefetchLyricStyles } from './prefetchModes';
 import { DesktopClock } from './desktopClock';
 import { findWordLyrics } from './wordLyrics';
+import { findKugouWordLyrics } from './kugouLyrics';
 import WallPage, { type WallTab } from './WallPage';
 import { DESKTOP_DEFAULT_PORT, DesktopError, DesktopLink, type DesktopEvent, type DesktopSong, type PickSong } from './desktop';
 
@@ -208,7 +209,9 @@ const YouTubeStageApp: React.FC = () => {
     setFinderTrack(guess.track);
     setFinderArtist(guess.artist);
     // Word-by-word lyrics first (each word timed to the singing); line-by-line ones otherwise.
-    const words = await findWordLyrics(guess.track, guess.artist).catch(() => null);
+    let words = await findWordLyrics(guess.track, guess.artist).catch(() => null);
+    if (token !== lyricTokenRef.current) return;
+    if (!words?.length) words = await findKugouWordLyrics(guess.track, guess.artist, dur).catch(() => null);
     if (token !== lyricTokenRef.current) return;
     if (words?.length) {
       setLines(words);
@@ -1033,7 +1036,7 @@ const YouTubeStageApp: React.FC = () => {
         <section className="ls-panel" aria-label="歌词">
           <h2>歌词</h2>
           <p className="ls-kind">
-            {lyricKind === 'words' ? '✦ 这首歌用的是逐字歌词：每个字都跟着歌声亮起（来自开源的 AMLL 歌词库）'
+            {lyricKind === 'words' ? '✦ 这首歌用的是逐字歌词：每个字都跟着歌声亮起'
               : lyricKind === 'lines' ? '这首歌只找到了逐句歌词：每句的开始是准的，句子里每个字的节奏是估算的'
                 : lyricKind === 'estimated' ? '这首歌只找到了不带时间的歌词，时间是按歌曲长度估算的'
                   : '这首歌还没有歌词'}
