@@ -21,6 +21,7 @@ import { FLAIR_LABEL, analyseSong, intensityFor, type Flair } from './songMood';
 import FxOverlay from './FxOverlay';
 import { prefetchLyricStyles } from './prefetchModes';
 import { DesktopClock } from './desktopClock';
+import { findWordLyrics } from './wordLyrics';
 import WallPage, { type WallTab } from './WallPage';
 import { DESKTOP_DEFAULT_PORT, DesktopError, DesktopLink, type DesktopEvent, type DesktopSong, type PickSong } from './desktop';
 
@@ -106,6 +107,7 @@ const YouTubeStageApp: React.FC = () => {
   // ---------- lyrics ----------
   const [lines, setLines] = useState<Line[]>([]);
   const [lyricNote, setLyricNote] = useState('');
+  const [lyricKind, setLyricKind] = useState<'words' | 'lines' | 'estimated' | 'none'>('none');
   const [currentLineIndex, setCurrentLineIndex] = useState(-1);
   const linesRef = useRef<Line[]>([]);
   linesRef.current = lines;
@@ -180,6 +182,7 @@ const YouTubeStageApp: React.FC = () => {
   const applyRecord = useCallback((rec: LrcRecord | null) => {
     const res = toLines(rec, (sourceRef.current === 'desktop' ? desktopClockRef.current.duration : playerRef.current?.getDuration?.()) || rec?.duration || 0);
     setLines(res.lines);
+    setLyricKind(res.kind === 'synced' ? 'lines' : res.kind === 'estimated' ? 'estimated' : 'none');
     lineIndexRef.current = -1;
     setCurrentLineIndex(-1);
     setLyricNote(
@@ -204,6 +207,17 @@ const YouTubeStageApp: React.FC = () => {
     const guess = guessTrack(songTitle, songAuthor);
     setFinderTrack(guess.track);
     setFinderArtist(guess.artist);
+    // Word-by-word lyrics first (each word timed to the singing); line-by-line ones otherwise.
+    const words = await findWordLyrics(guess.track, guess.artist).catch(() => null);
+    if (token !== lyricTokenRef.current) return;
+    if (words?.length) {
+      setLines(words);
+      setLyricKind('words');
+      lineIndexRef.current = -1;
+      setCurrentLineIndex(-1);
+      setLyricNote('');
+      return;
+    }
     const rec = await autoFind(guess, dur);
     if (token !== lyricTokenRef.current) return;
     applyRecord(rec);
@@ -575,8 +589,9 @@ const YouTubeStageApp: React.FC = () => {
     setAuthor(song.artist || '');
     document.title = song.title ? `${song.title} · 歌词舞台` : '歌词舞台';
     remember({ id: song.videoId, title: song.title || '', author: song.artist || '' });
-    // The app already gives a clean title and artist; LRCLIB matches them better than a video title.
-    void loadLyricsFor(song.videoId, `${song.artist} - ${song.title}`, song.artist ? `${song.artist} - Topic` : '', song.songDuration || 0);
+    // The app gives the song name and the singer separately. Passed as a "Topic" channel, the
+    // lyric search keeps the title whole (no "artist - title" splitting) and the singer as is.
+    void loadLyricsFor(song.videoId, song.title || '', song.artist ? `${song.artist} - Topic` : '', song.songDuration || 0);
   }, [loadLyricsFor, remember]);
 
   const onDesktopEvent = useCallback((e: DesktopEvent) => {
@@ -1017,6 +1032,12 @@ const YouTubeStageApp: React.FC = () => {
       {panel === 'lyrics' && (
         <section className="ls-panel" aria-label="歌词">
           <h2>歌词</h2>
+          <p className="ls-kind">
+            {lyricKind === 'words' ? '✦ 这首歌用的是逐字歌词：每个字都跟着歌声亮起（来自开源的 AMLL 歌词库）'
+              : lyricKind === 'lines' ? '这首歌只找到了逐句歌词：每句的开始是准的，句子里每个字的节奏是估算的'
+                : lyricKind === 'estimated' ? '这首歌只找到了不带时间的歌词，时间是按歌曲长度估算的'
+                  : '这首歌还没有歌词'}
+          </p>
           <div className="ls-offset">
             <span>这首歌</span>
             <button type="button" className="ls-chip" onClick={() => bumpOffset(-0.5)} aria-label="歌词提早 0.5 秒">−0.5</button>
