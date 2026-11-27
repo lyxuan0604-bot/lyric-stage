@@ -8,6 +8,10 @@
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
 </head>
 <body>
+  <script>
+    // Folia's language setting is read as its code loads, before this page's own code runs.
+    try { if (!localStorage.getItem('folia_app_language')) localStorage.setItem('folia_app_language', 'zh-CN'); } catch (e) {}
+  </script>
   <div id="root"></div>
   <script type="module" src="/src/youtube/main.tsx"></script>
 </body>

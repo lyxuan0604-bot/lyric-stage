@@ -19,6 +19,8 @@ import { autoFind, getLrc, guessTrack, searchLrc, toLines, type LrcRecord } from
 import { ExpiredError, GOOGLE_CLIENT_ID, QuotaError, listMyPlaylists, listPlaylistSongs, loadGsi, searchSongs, type MyPlaylist, type Song } from './google';
 import { FLAIR_LABEL, analyseSong, intensityFor, type Flair } from './songMood';
 import FxOverlay from './FxOverlay';
+import WallPage, { type WallTab } from './WallPage';
+import { DESKTOP_DEFAULT_PORT, DesktopError, DesktopLink, type DesktopEvent, type DesktopSong, type PickSong } from './desktop';
 
 const SOURCE_URL = 'https://github.com/lyxuan0604-bot/lyric-stage';
 const FOLIA_URL = 'https://github.com/chthollyphile/folia-major';
@@ -39,7 +41,8 @@ const fmt = (s: number) => {
   return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
 };
 
-type Panel = 'none' | 'pick' | 'modes' | 'lyrics';
+type Panel = 'none' | 'pick' | 'connect' | 'modes' | 'lyrics';
+type DesktopStatus = 'off' | 'connecting' | 'approve' | 'on' | 'error';
 type PickTab = 'search' | 'lists' | 'link';
 interface Recent { id: string; title: string; author: string }
 
@@ -130,6 +133,19 @@ const YouTubeStageApp: React.FC = () => {
   const [searchNote, setSearchNote] = useState('');
   const afterLoginRef = useRef<(() => void) | null>(null);
 
+  // ---------- YouTube Music desktop app ----------
+  const [source, setSource] = useState<'web' | 'desktop'>('web');
+  const sourceRef = useRef<'web' | 'desktop'>('web');
+  sourceRef.current = source;
+  const linkRef = useRef<DesktopLink | null>(null);
+  const [desktopStatus, setDesktopStatus] = useState<DesktopStatus>('off');
+  const [desktopNote, setDesktopNote] = useState('');
+  const [desktopPort, setDesktopPort] = useState(() => store.get('desktopPort', DESKTOP_DEFAULT_PORT));
+  const [desktopQueue, setDesktopQueue] = useState<PickSong[]>([]);
+  const [desktopCover, setDesktopCover] = useState<string | null>(null);
+  const desktopClockRef = useRef({ apiTime: 0, at: 0, playing: false, duration: 0 });
+  const webListRef = useRef<PickSong[]>([]);
+
   // ---------- flashiness ----------
   const [flair, setFlair] = useState<Flair>(() => store.get<Flair>('flair', 'showy'));
   const [effects, setEffects] = useState(() => store.get('effects', true));
@@ -145,7 +161,7 @@ const YouTubeStageApp: React.FC = () => {
 
   // ---------- lyric loading ----------
   const applyRecord = useCallback((rec: LrcRecord | null) => {
-    const res = toLines(rec, playerRef.current?.getDuration?.() || rec?.duration || 0);
+    const res = toLines(rec, (sourceRef.current === 'desktop' ? desktopClockRef.current.duration : playerRef.current?.getDuration?.()) || rec?.duration || 0);
     setLines(res.lines);
     lineIndexRef.current = -1;
     setCurrentLineIndex(-1);
@@ -201,6 +217,7 @@ const YouTubeStageApp: React.FC = () => {
   }, [loadLyricsFor, remember]);
 
   const checkVideoChange = useCallback(() => {
+    if (sourceRef.current !== 'web') return;
     const d = playerRef.current?.getVideoData?.();
     if (d?.video_id && d.video_id !== videoIdRef.current) void onNewVideo(d.video_id);
   }, [onNewVideo]);
@@ -222,6 +239,7 @@ const YouTubeStageApp: React.FC = () => {
             setTimeout(checkVideoChange, 600);
           },
           onStateChange: (e: any) => {
+            if (sourceRef.current !== 'web') return;
             const p = playerRef.current;
             const isPlaying = e.data === YT.PlayerState.PLAYING;
             clockRef.current = { apiTime: p.getCurrentTime?.() || 0, at: performance.now(), playing: isPlaying };
@@ -253,7 +271,15 @@ const YouTubeStageApp: React.FC = () => {
     let lastCheck = 0;
     const tick = (now: number) => {
       const p = playerRef.current;
-      if (p?.getCurrentTime) {
+      if (sourceRef.current === 'desktop') {
+        const c = desktopClockRef.current;
+        const time = c.playing ? c.apiTime + Math.min(2, (now - c.at) / 1000) : c.apiTime;
+        const lyricTime = time - offsetRef.current;
+        currentTime.set(lyricTime);
+        const ls = linesRef.current;
+        const idx = ls.length ? findLatestActiveLineIndex(ls, lyricTime) : -1;
+        if (idx !== lineIndexRef.current) { lineIndexRef.current = idx; setCurrentLineIndex(idx); }
+      } else if (p?.getCurrentTime) {
         const c = clockRef.current;
         const raw = p.getCurrentTime() || 0;
         if (raw !== c.apiTime) { c.apiTime = raw; c.at = now; }
@@ -334,6 +360,7 @@ const YouTubeStageApp: React.FC = () => {
   };
 
   const togglePlay = useCallback(() => {
+    if (sourceRef.current === 'desktop') { void linkRef.current?.togglePlay().catch(() => {}); return; }
     const p = playerRef.current;
     if (!p?.getPlayerState) return;
     if (p.getPlayerState() === 1) p.pauseVideo(); else p.playVideo();
@@ -350,6 +377,7 @@ const YouTubeStageApp: React.FC = () => {
   const chooseMode = (m: VisualizerMode) => { setMode(m); store.set('foliaMode', m); };
 
   const onLyricLineSeek = useCallback((lyricTimeSec: number) => {
+    if (sourceRef.current === 'desktop') { void linkRef.current?.seekTo(lyricTimeSec + offsetRef.current).catch(() => {}); return; }
     const p = playerRef.current;
     if (!p?.seekTo) return;
     p.seekTo(Math.max(0, lyricTimeSec + offsetRef.current), true);
@@ -454,6 +482,7 @@ const YouTubeStageApp: React.FC = () => {
 
   // Play a list of songs starting at one of them; the rest follow as the queue.
   const playSongs = (songs: Song[], index: number) => {
+    webListRef.current = songs;
     const p = playerRef.current;
     if (!p?.loadPlaylist) { setMsg('播放器还在加载，请稍等几秒再试'); return; }
     setMsg('');
@@ -495,6 +524,160 @@ const YouTubeStageApp: React.FC = () => {
       </button>
     </li>
   );
+
+  // ---------- YouTube Music desktop app: connect, follow, control ----------
+  const onDesktopSong = useCallback((song: DesktopSong) => {
+    if (!song?.videoId) return;
+    desktopClockRef.current.duration = song.songDuration || 0;
+    setDuration(song.songDuration || 0);
+    setDesktopCover(song.imageSrc && /^https:\/\//.test(song.imageSrc) ? song.imageSrc : null);
+    if (song.videoId === videoIdRef.current) return;
+    videoIdRef.current = song.videoId;
+    setVideoId(song.videoId);
+    setOffset(store.get(`off:${song.videoId}`, 0));
+    setTitle(song.title || '');
+    setAuthor(song.artist || '');
+    document.title = song.title ? `${song.title} · 歌词舞台` : '歌词舞台';
+    remember({ id: song.videoId, title: song.title || '', author: song.artist || '' });
+    // The app already gives a clean title and artist; LRCLIB matches them better than a video title.
+    void loadLyricsFor(song.videoId, `${song.artist} - ${song.title}`, song.artist ? `${song.artist} - Topic` : '', song.songDuration || 0);
+  }, [loadLyricsFor, remember]);
+
+  const onDesktopEvent = useCallback((e: DesktopEvent) => {
+    const c = desktopClockRef.current;
+    const now = performance.now();
+    if (e.song) onDesktopSong(e.song);
+    if (typeof e.position === 'number') { c.apiTime = e.position; c.at = now; }
+    if (typeof e.isPlaying === 'boolean') { c.playing = e.isPlaying; setPlaying(e.isPlaying); }
+    if (e.type === 'VIDEO_CHANGED') { void linkRef.current?.queue().then(setDesktopQueue).catch(() => {}); }
+  }, [onDesktopSong]);
+
+  const desktopFailed = useCallback((err: unknown) => {
+    const kind = err instanceof DesktopError ? err.kind : 'failed';
+    setDesktopStatus('error');
+    setDesktopNote(
+      kind === 'offline' ? '连不上电脑版 YouTube Music。请确认它开着，并且“API Server”插件已经打开；浏览器问“是否允许访问本地网络设备”时要点允许'
+        : kind === 'denied' ? '你在电脑版里点了“拒绝”。再点一次“连接”，弹窗里选“允许”'
+          : kind === 'unauthorized' ? '电脑版不认这次的连接了，请再点一次“连接”'
+            : '连接出错了，再试一次',
+    );
+  }, []);
+
+  const goWeb = useCallback(() => {
+    linkRef.current?.close();
+    sourceRef.current = 'web';
+    setSource('web');
+    setDesktopQueue([]);
+    setDesktopCover(null);
+    videoIdRef.current = null;
+    store.set('desktopOn', false);
+    setTimeout(() => {
+      const d = playerRef.current?.getVideoData?.();
+      if (d?.video_id) void onNewVideo(d.video_id);
+    }, 50);
+  }, [onNewVideo]);
+
+  const connectDesktop = useCallback(async (silent = false) => {
+    linkRef.current?.close();
+    const link = new DesktopLink(desktopPort);
+    linkRef.current = link;
+    setDesktopStatus('connecting');
+    setDesktopNote('');
+    try {
+      if (link.hasToken) {
+        try { await link.check(); } catch (err) { if (!(err instanceof DesktopError && err.kind === 'unauthorized')) throw err; }
+      }
+      if (!link.hasToken) {
+        if (silent) { setDesktopStatus('off'); return; }
+        setDesktopStatus('approve');
+        setDesktopNote('请切到电脑版 YouTube Music，在弹出的窗口里点“允许”');
+        await link.authorize();
+      }
+      playerRef.current?.pauseVideo?.();
+      sourceRef.current = 'desktop';
+      setSource('desktop');
+      videoIdRef.current = null;
+      store.set('desktopOn', true);
+      store.set('desktopPort', desktopPort);
+      setDesktopStatus('on');
+      setDesktopNote('');
+      setMsg('');
+      link.listen(onDesktopEvent, () => {
+        if (linkRef.current !== link) return;
+        setDesktopStatus('error');
+        setDesktopNote('和电脑版 YouTube Music 的连接断了（可能被关掉了）。打开它后点“连接”');
+      });
+      void link.queue().then(setDesktopQueue).catch(() => {});
+    } catch (err) {
+      if (silent) { setDesktopStatus('off'); return; }
+      desktopFailed(err);
+    }
+  }, [desktopPort, onDesktopEvent, desktopFailed]);
+
+  // Reconnect on load if it was connected last time (no prompt: only with a saved permission).
+  useEffect(() => {
+    if (store.get('desktopOn', false)) void connectDesktop(true);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const prevSong = useCallback(() => {
+    if (sourceRef.current === 'desktop') void linkRef.current?.previous().catch(desktopFailed);
+    else playerRef.current?.previousVideo();
+  }, [desktopFailed]);
+  const nextSong = useCallback(() => {
+    if (sourceRef.current === 'desktop') void linkRef.current?.next().catch(desktopFailed);
+    else playerRef.current?.nextVideo();
+  }, [desktopFailed]);
+  const seekAbs = useCallback((t: number) => {
+    if (sourceRef.current === 'desktop') {
+      const c = desktopClockRef.current; c.apiTime = t; c.at = performance.now();
+      void linkRef.current?.seekTo(t).catch(desktopFailed);
+    } else playerRef.current?.seekTo(t, true);
+  }, [desktopFailed]);
+
+  // ---------- 点歌墙 data ----------
+  const playFrom = useCallback((list: PickSong[], index: number, from: WallTab = 'playlist') => {
+    if (sourceRef.current === 'desktop') {
+      // In the app's own queue, jump; from search, play just that song; from a list, play it and the next ones.
+      if (from === 'queue') { void linkRef.current?.setQueueIndex(index).catch(desktopFailed); return; }
+      const ids = from === 'search' ? [list[index].id] : list.slice(index, index + 25).map((x) => x.id);
+      void linkRef.current?.playNow(ids)
+        .then(() => linkRef.current?.queue().then(setDesktopQueue))
+        .catch(desktopFailed);
+      return;
+    }
+    playSongs(list as Song[], index);
+  }, [desktopFailed]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const wallSearch = useCallback(async (q: string): Promise<PickSong[]> => {
+    if (sourceRef.current === 'desktop' && linkRef.current) {
+      try { return await linkRef.current.search(q); } catch (err) { desktopFailed(err); throw new Error('电脑版没有返回搜索结果，检查一下它是否还开着'); }
+    }
+    if (!tokenRef.current) {
+      void signIn();
+      throw new Error('网页播放器搜歌要先登录 Google 账号（谷歌规定的）。登录后再点一次搜索。连上电脑版 YouTube Music 就不用登录');
+    }
+    try { return await searchSongs(tokenRef.current, q); } catch (err) {
+      if (err instanceof ExpiredError) { expired(); throw new Error('登录过期了，再登录一次'); }
+      if (err instanceof QuotaError) throw new Error('今天的免费搜索次数用完了，明天会自动恢复。连上电脑版 YouTube Music 搜歌没有次数限制');
+      throw new Error('搜索失败，检查一下网络再试');
+    }
+  }, [desktopFailed]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const wallLoadPlaylist = useCallback(async (pl: MyPlaylist): Promise<PickSong[]> => {
+    if (!tokenRef.current) throw new Error('先登录 Google 账号');
+    try { return await listPlaylistSongs(tokenRef.current, pl.id); } catch (err) {
+      if (err instanceof ExpiredError) { expired(); throw new Error('登录过期了，再登录一次'); }
+      throw new Error('读取歌单失败，稍后再试');
+    }
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const refreshQueue = useCallback(() => {
+    if (sourceRef.current === 'desktop') void linkRef.current?.queue().then(setDesktopQueue).catch(() => {});
+  }, []);
+
+  const nowSong: PickSong | null = videoId ? { id: videoId, title: title || '正在播放', channel: (author || '').replace(/\s*-\s*Topic$/i, ''), thumb: desktopCover } : null;
+  const wallQueue = source === 'desktop' ? desktopQueue : (webListRef.current.length ? webListRef.current : nowSong ? [nowSong] : []);
+  const wallRecent = recent.map((r) => ({ id: r.id, title: r.title, channel: r.author.replace(/\s*-\s*Topic$/i, ''), thumb: null }));
 
   // ---------- keyboard, fullscreen, auto-hide controls ----------
   const toggleFullscreen = useCallback(() => {
@@ -539,6 +722,11 @@ const YouTubeStageApp: React.FC = () => {
   const [shownTime, setShownTime] = useState(0);
   useEffect(() => {
     const id = window.setInterval(() => {
+      if (sourceRef.current === 'desktop') {
+        const c = desktopClockRef.current;
+        setShownTime(c.playing ? c.apiTime + Math.min(2, (performance.now() - c.at) / 1000) : c.apiTime);
+        return;
+      }
       const p = playerRef.current;
       if (p?.getCurrentTime) { setShownTime(p.getCurrentTime() || 0); setDuration(p.getDuration?.() || 0); }
     }, 250);
@@ -600,107 +788,88 @@ const YouTubeStageApp: React.FC = () => {
 
       {lyricNote && <div className="ls-note" role="status">{lyricNote}</div>}
 
-      <div className={`ls-video${videoSmall ? ' small' : ''}`}>
+      <div className={`ls-video${videoSmall ? ' small' : ''}${source === 'desktop' ? ' gone' : ''}`}>
         <div id="ls-yt" />
       </div>
 
       {panel !== 'none' && <div className="ls-scrim" onClick={() => setPanel('none')} />}
 
       {panel === 'pick' && (
-        <section className="ls-panel ls-pick" aria-label="点歌">
-          <div className="ls-head">
-            <div className="ls-tabs" role="tablist">
-              <button type="button" role="tab" aria-selected={pickTab === 'search'} onClick={() => setPickTab('search')}>搜歌</button>
-              <button type="button" role="tab" aria-selected={pickTab === 'lists'} onClick={() => setPickTab('lists')}>我的歌单</button>
-              <button type="button" role="tab" aria-selected={pickTab === 'link'} onClick={() => setPickTab('link')}>贴链接 · 最近</button>
-            </div>
-            {signedIn && <button type="button" className="ls-chip" onClick={signOut}>退出登录</button>}
+        <WallPage
+          source={source}
+          current={nowSong}
+          playing={playing}
+          duration={duration}
+          currentTime={currentTime}
+          lyricLines={shownLines}
+          lyricIndex={currentLineIndex}
+          theme={visualizerTheme}
+          subtitleTheme={visualizerSubtitleTheme}
+          queue={wallQueue}
+          recent={wallRecent}
+          playlists={playlists}
+          signedIn={signedIn}
+          onSignIn={() => void signIn()}
+          onRefreshQueue={refreshQueue}
+          onSearch={wallSearch}
+          onLoadPlaylist={wallLoadPlaylist}
+          onPlayFrom={playFrom}
+          onToggle={togglePlay}
+          onPrev={prevSong}
+          onNext={nextSong}
+          onSeek={seekAbs}
+          onClose={() => setPanel('none')}
+          onOpenSettings={() => setPanel('connect')}
+        />
+      )}
+
+      {panel === 'connect' && (
+        <section className="ls-panel" aria-label="连接">
+          <h2>用电脑版 YouTube Music 放歌</h2>
+          <div className={`ls-conn ls-conn-${desktopStatus}`}>
+            <b>{desktopStatus === 'on' ? '已连接：现在由电脑版 YouTube Music 放歌'
+              : desktopStatus === 'connecting' ? '正在连接…'
+                : desktopStatus === 'approve' ? '等你在电脑版里点“允许”…'
+                  : desktopStatus === 'error' ? '没有连上' : '还没连接（现在用网页播放器）'}</b>
+            {desktopNote && <span>{desktopNote}</span>}
           </div>
-
-          {pickTab === 'search' && (
+          {desktopStatus === 'on' ? (
+            <div className="ls-row">
+              <button type="button" className="ls-chip" onClick={goWeb}>断开，改回网页播放器</button>
+            </div>
+          ) : (
             <>
-              <form className="ls-row" onSubmit={(e) => void runSearch(e)}>
-                <input id="ls-q" autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder="歌名、歌手，比如：周杰伦 晴天" aria-label="搜歌" />
-                <button type="submit" className="ls-primary">搜索</button>
-              </form>
-              {!signedIn && !searchNote && <p>搜歌要先登录 Google 账号（谷歌规定的），点“搜索”会弹出登录窗口。</p>}
-              {searchNote && <p>{searchNote}</p>}
-              {results && results.length > 0 && (
-                <ul className="ls-list">
-                  {results.map((song, i) => songRow(song, `${song.id}-${i}`, () => playSongs(results, i)))}
-                </ul>
-              )}
+              <ol className="ls-steps">
+                <li>打开电脑上的 YouTube Music（th-ch 版），登录你的账号。</li>
+                <li>点它窗口最上面的菜单 <b>插件 / Plugins</b>，找到 <b>API Server</b>，打开它。</li>
+                <li>回到这里点“连接”。电脑版会弹出一个窗口，点 <b>允许 / Allow</b>。</li>
+                <li>如果浏览器问“是否允许这个网站访问本地网络上的设备”，点 <b>允许</b>。</li>
+              </ol>
+              <div className="ls-row">
+                <label className="ls-port">端口
+                  <input id="ls-port" type="number" min={1} max={65535} value={desktopPort} onChange={(e) => setDesktopPort(Number(e.target.value) || DESKTOP_DEFAULT_PORT)} />
+                </label>
+                <button type="button" className="ls-primary" onClick={() => void connectDesktop(false)} disabled={desktopStatus === 'connecting' || desktopStatus === 'approve'}>连接</button>
+              </div>
+              <p>连上以后：用你自己的账号放歌（会员不受广告影响），搜歌没有次数限制，网页播放器放不了的歌也能放。</p>
             </>
           )}
-
-          {pickTab === 'lists' && (
-            <>
-              {!signedIn && (
-            <button type="button" className="ls-google" onClick={() => void signIn()}>
-              <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.7 13.3l7.9 6.1C12.5 13.7 17.8 9.5 24 9.5z" /><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.7 6c4.5-4.2 6.9-10.3 6.9-17.7z" /><path fill="#FBBC05" d="M10.6 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-7.9-6.1C1 16.6 0 20.2 0 24s1 7.4 2.7 10.7l7.9-6.1z" /><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.7-6c-2.2 1.5-5 2.3-8.2 2.3-6.2 0-11.5-4.2-13.4-9.9l-7.9 6.1C6.6 42.6 14.6 48 24 48z" /></svg>
-              用 Google 账号登录
-            </button>
-              )}
-              {libNote && <p>{libNote}</p>}
-              {openList ? (
-                <>
-                  <div className="ls-listhead">
-                    <button type="button" className="ls-chip" onClick={() => setOpenList(null)}>‹ 所有歌单</button>
-                    <b>{openList.pl.title}</b>
-                    <button type="button" className="ls-primary ls-small" onClick={() => playSongs(openList.songs, 0)}>全部播放</button>
-                  </div>
-                  <ul className="ls-list">
-                    {openList.songs.map((song, i) => songRow(song, `${song.id}-${i}`, () => playSongs(openList.songs, i)))}
-                  </ul>
-                </>
-              ) : playlists.length > 0 && (
-                <ul className="ls-list">
-                  {playlists.map((pl) => (
-                    <li key={pl.id}>
-                      <button type="button" onClick={() => void openPlaylist(pl)}>
-                        {pl.thumb ? <img src={pl.thumb} alt="" loading="lazy" /> : <span className="ls-ph">♥</span>}
-                        <span className="ls-t"><b>{pl.title}</b><small>{pl.count != null ? `${pl.count} 首` : '你点过“喜欢”的歌'}</small></span>
-                        <span className="ls-arrow">›</span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </>
-          )}
-
-          {pickTab === 'link' && (
-            <>
-              <p>在 YouTube Music 里点“分享 → 复制链接”，贴到下面。单曲和歌单都可以。</p>
-              <form className="ls-row" onSubmit={submitLink}>
-                <input
-                  id="ls-link"
-                  value={linkText}
-                  onChange={(e) => setLinkText(e.target.value)}
-                  onPaste={(e) => {
-                    const text = e.clipboardData.getData('text');
-                    const link = parseLink(text);
-                    if (link) { e.preventDefault(); setLinkText(text); playLink(link); setPanel('none'); }
-                  }}
-                  placeholder={SAMPLE}
-                  aria-label="歌曲或歌单链接"
-                />
-                <button type="submit" className="ls-primary">播放</button>
-              </form>
-              {recent.length > 0 && (
-                <>
-                  <h3>最近播放</h3>
-                  <ul className="ls-list">
-                    {recent.map((r) => songRow(
-                      { id: r.id, title: r.title, channel: r.author, thumb: `https://i.ytimg.com/vi/${r.id}/default.jpg` },
-                      r.id,
-                      () => { playLink({ v: r.id, list: null }); setPanel('none'); },
-                    ))}
-                  </ul>
-                </>
-              )}
-            </>
-          )}
+          <h3>贴链接播放（网页播放器）</h3>
+          <form className="ls-row" onSubmit={submitLink}>
+            <input
+              id="ls-link"
+              value={linkText}
+              onChange={(e) => setLinkText(e.target.value)}
+              placeholder={SAMPLE}
+              aria-label="歌曲或歌单链接"
+            />
+            <button type="submit" className="ls-primary">播放</button>
+          </form>
+          <h3>Google 账号</h3>
+          {signedIn
+            ? <div className="ls-row"><span className="ls-muted">已登录，可以在点歌墙里看“我的歌单”</span><button type="button" className="ls-chip" onClick={signOut}>退出登录</button></div>
+            : <div className="ls-row"><button type="button" className="ls-chip" onClick={() => void signIn()}>登录，读取我的歌单</button></div>}
+          {libNote && <p>{libNote}</p>}
         </section>
       )}
 
@@ -770,16 +939,16 @@ const YouTubeStageApp: React.FC = () => {
         {msg && <div className="ls-msg" role="alert">{msg}</div>}
         <div className="ls-bar-inner">
           <div className="ls-song">
-            {coverUrl && <img src={coverUrl} alt="" />}
+            {(desktopCover || coverUrl) && <img src={desktopCover || coverUrl!} alt="" />}
             <div className="ls-t">
               <b>{title || (ready ? '还没有歌曲' : '正在加载播放器…')}</b>
               <small>{author ? author.replace(/\s*-\s*Topic$/i, '') : (title ? '' : '点“点歌”搜一首，或者贴一个 YouTube Music 链接')}</small>
             </div>
           </div>
           <div className="ls-transport">
-            <button type="button" className="ls-icon" onClick={() => playerRef.current?.previousVideo()} disabled={!hasPlaylist} aria-label="上一首"><Icon d={I.prev} /></button>
+            <button type="button" className="ls-icon" onClick={prevSong} disabled={source === 'web' && !hasPlaylist} aria-label="上一首"><Icon d={I.prev} /></button>
             <button type="button" className="ls-icon ls-big" onClick={togglePlay} aria-label={playing ? '暂停' : '播放'}><Icon d={playing ? I.pause : I.play} /></button>
-            <button type="button" className="ls-icon" onClick={() => playerRef.current?.nextVideo()} disabled={!hasPlaylist} aria-label="下一首"><Icon d={I.next} /></button>
+            <button type="button" className="ls-icon" onClick={nextSong} disabled={source === 'web' && !hasPlaylist} aria-label="下一首"><Icon d={I.next} /></button>
             <div className="ls-seek">
               <span>{fmt(seekValue ?? shownTime)}</span>
               <input
@@ -790,8 +959,8 @@ const YouTubeStageApp: React.FC = () => {
                 step={0.1}
                 value={seekValue ?? shownTime}
                 onChange={(e) => setSeekValue(Number(e.target.value))}
-                onPointerUp={() => { if (seekValue != null) { playerRef.current?.seekTo(seekValue, true); setSeekValue(null); } }}
-                onKeyUp={() => { if (seekValue != null) { playerRef.current?.seekTo(seekValue, true); setSeekValue(null); } }}
+                onPointerUp={() => { if (seekValue != null) { seekAbs(seekValue); setSeekValue(null); } }}
+                onKeyUp={() => { if (seekValue != null) { seekAbs(seekValue); setSeekValue(null); } }}
                 aria-label="播放进度"
               />
               <span>{fmt(duration)}</span>
@@ -799,9 +968,12 @@ const YouTubeStageApp: React.FC = () => {
           </div>
           <nav className="ls-tools">
             <button type="button" className={`ls-tool${panel === 'pick' ? ' on' : ''}`} onClick={() => setPanel(panel === 'pick' ? 'none' : 'pick')}><Icon d={I.search} /><span>点歌</span></button>
+            <button type="button" className={`ls-tool${panel === 'connect' ? ' on' : ''}${source === 'desktop' ? ' live' : ''}`} onClick={() => setPanel(panel === 'connect' ? 'none' : 'connect')}><Icon d={I.link} /><span>{source === 'desktop' ? '电脑版' : '连接'}</span></button>
             <button type="button" className={`ls-tool${panel === 'modes' ? ' on' : ''}`} onClick={() => setPanel(panel === 'modes' ? 'none' : 'modes')}><Icon d={I.modes} /><span>动画</span></button>
             <button type="button" className={`ls-tool${panel === 'lyrics' ? ' on' : ''}`} onClick={() => setPanel(panel === 'lyrics' ? 'none' : 'lyrics')}><Icon d={I.lyrics} /><span>歌词</span></button>
+{source === 'web' && (
             <button type="button" className="ls-tool" onClick={() => { const v = !videoSmall; setVideoSmall(v); store.set('videoSmall', v); }}><Icon d={I.video} /><span>{videoSmall ? '大视频' : '小视频'}</span></button>
+            )}
             <button type="button" className="ls-tool" onClick={toggleFullscreen}><Icon d={I.full} /><span>全屏</span></button>
           </nav>
         </div>
