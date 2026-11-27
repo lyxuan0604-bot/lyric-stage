@@ -1,5 +1,9 @@
 // Finds synced lyrics on LRCLIB (free, no key) and turns them into Folia's lyric lines.
+import * as OpenCC from 'opencc-js';
 import { parseLRC } from '../utils/lyrics/parserCore';
+
+const toSimplified = OpenCC.Converter({ from: 't', to: 'cn' });
+const toTraditional = OpenCC.Converter({ from: 'cn', to: 'tw' });
 import type { Line } from '../types';
 
 const LRC_API = 'https://lrclib.net/api';
@@ -74,6 +78,17 @@ export const autoFind = async (g: { track: string; artist: string }, dur: number
   if (g.track) tries.push({ q: g.track });
   const c = cjkOnly(g.track);
   if (c && c !== g.track) tries.push({ q: c });
+  // Chinese songs: YouTube often has the Traditional title, the lyric site the Simplified one
+  // (or the other way round), so try the other script too.
+  if (/[\u3400-\u9fff]/.test(g.track)) {
+    for (const conv of [toSimplified, toTraditional]) {
+      const t = conv(g.track); const a = conv(g.artist || '');
+      if (t === g.track && a === g.artist) continue;
+      if (a) tries.push({ track_name: t, artist_name: a });
+      tries.push({ q: [a, t].filter(Boolean).join(' ') });
+      tries.push({ q: t });
+    }
+  }
   let fallback: LrcRecord | null = null;
   for (const params of tries) {
     const list = await searchLrc(params).catch(() => []);
