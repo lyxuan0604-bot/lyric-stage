@@ -894,7 +894,7 @@ const YouTubeStageApp: React.FC = () => {
             </>
           )}
           <h3>做成桌面壁纸（Wallpaper Engine）</h3>
-          <p>下载壁纸包，解压后把整个文件夹放进 Wallpaper Engine 的 projects\\myprojects 文件夹，然后在 Wallpaper Engine 里选“歌词舞台”。它会自动连上电脑版 YouTube Music，并跟着真实的音乐律动。</p>
+          <p>下载壁纸包，解压后把整个文件夹放进 Wallpaper Engine 的 projects\myprojects 文件夹，然后在 Wallpaper Engine 里选“歌词舞台”。它会自动连上电脑版 YouTube Music，并跟着真实的音乐律动。</p>
           <div className="ls-row"><a className="ls-chip" href="/lyric-stage-wallpaper.zip" download>下载壁纸包</a></div>
           <h3>贴链接播放（网页播放器）</h3>
           <form className="ls-row" onSubmit={submitLink}>
