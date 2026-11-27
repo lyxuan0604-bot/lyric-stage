@@ -19,6 +19,7 @@ import { autoFind, getLrc, guessTrack, searchLrc, toLines, type LrcRecord } from
 import { ExpiredError, GOOGLE_CLIENT_ID, QuotaError, listMyPlaylists, listPlaylistSongs, loadGsi, searchSongs, type MyPlaylist, type Song } from './google';
 import { FLAIR_LABEL, analyseSong, intensityFor, type Flair } from './songMood';
 import FxOverlay from './FxOverlay';
+import { prefetchLyricStyles } from './prefetchModes';
 import WallPage, { type WallTab } from './WallPage';
 import { DESKTOP_DEFAULT_PORT, DesktopError, DesktopLink, type DesktopEvent, type DesktopSong, type PickSong } from './desktop';
 
@@ -283,7 +284,7 @@ const YouTubeStageApp: React.FC = () => {
       const p = playerRef.current;
       if (sourceRef.current === 'desktop') {
         const c = desktopClockRef.current;
-        const time = c.playing ? c.apiTime + Math.min(2, (now - c.at) / 1000) : c.apiTime;
+        const time = c.playing ? c.apiTime + Math.min(1800, (now - c.at) / 1000) : c.apiTime;
         const lyricTime = time - offsetRef.current;
         currentTime.set(lyricTime);
         const ls = linesRef.current;
@@ -384,7 +385,20 @@ const YouTubeStageApp: React.FC = () => {
     });
   };
 
-  const chooseMode = (m: VisualizerMode) => { setMode(m); store.set('foliaMode', m); };
+  // Fade the lyrics out, swap the style while they are dark, fade back in.
+  const [switching, setSwitching] = useState(false);
+  const switchTimerRef = useRef(0);
+  const chooseMode = (m: VisualizerMode) => {
+    if (m === mode) return;
+    store.set('foliaMode', m);
+    window.clearTimeout(switchTimerRef.current);
+    setSwitching(true);
+    switchTimerRef.current = window.setTimeout(() => {
+      setMode(m);
+      switchTimerRef.current = window.setTimeout(() => setSwitching(false), 220);
+    }, 200);
+  };
+  useEffect(() => { prefetchLyricStyles(); }, []);
 
   const onLyricLineSeek = useCallback((lyricTimeSec: number) => {
     if (sourceRef.current === 'desktop') { void linkRef.current?.seekTo(lyricTimeSec + offsetRef.current).catch(() => {}); return; }
@@ -630,6 +644,43 @@ const YouTubeStageApp: React.FC = () => {
     if (store.get('desktopOn', false)) void connectDesktop(true);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // The app does not always send its position as the song plays, so read it every few seconds:
+  // the clock runs on by itself in between and is put right on each reading.
+  useEffect(() => {
+    if (source !== 'desktop') return undefined;
+    let busy = false;
+    let lastCount: number | null = null;
+    const id = window.setInterval(() => {
+      const link = linkRef.current;
+      if (!link || busy) return;
+      busy = true;
+      const asked = performance.now();
+      link.song().then((song) => {
+        if (!song) return;
+        const c = desktopClockRef.current;
+        if (typeof song.elapsedSeconds === 'number') {
+          // The app's count can stop moving while the song plays on (then only a pause and play
+          // wakes it). A count that has not moved since the last reading is stale: keep our own
+          // clock. One that moved is live: correct ours when it is clearly off (a seek).
+          const moved = lastCount !== null && song.elapsedSeconds !== lastCount;
+          lastCount = song.elapsedSeconds;
+          const predicted = c.playing ? c.apiTime + (asked - c.at) / 1000 : c.apiTime;
+          if ((moved || !c.playing) && Math.abs(predicted - song.elapsedSeconds) > 1.5) {
+            c.apiTime = song.elapsedSeconds; c.at = asked;
+          }
+        }
+        const isPlaying = !song.isPaused;
+        if (isPlaying !== c.playing) {
+          // Keep where our clock got to; the app's count may be the stale one.
+          c.apiTime = c.playing ? c.apiTime + (asked - c.at) / 1000 : c.apiTime; c.at = asked;
+          c.playing = isPlaying; setPlaying(isPlaying);
+        }
+        onDesktopSong(song);
+      }).catch(() => {}).finally(() => { busy = false; });
+    }, 3000);
+    return () => window.clearInterval(id);
+  }, [source, onDesktopSong]);
+
   // As a wallpaper there is nobody to press "连接": keep trying while the app is closed.
   useEffect(() => {
     if (!WALLPAPER || desktopStatus === 'on' || desktopStatus === 'connecting' || desktopStatus === 'approve') return undefined;
@@ -755,7 +806,7 @@ const YouTubeStageApp: React.FC = () => {
     const id = window.setInterval(() => {
       if (sourceRef.current === 'desktop') {
         const c = desktopClockRef.current;
-        setShownTime(c.playing ? c.apiTime + Math.min(2, (performance.now() - c.at) / 1000) : c.apiTime);
+        setShownTime(c.playing ? c.apiTime + Math.min(1800, (performance.now() - c.at) / 1000) : c.apiTime);
         return;
       }
       const p = playerRef.current;
@@ -769,7 +820,7 @@ const YouTubeStageApp: React.FC = () => {
 
   return (
     <div className={`ls-root${hideChrome ? ' ls-idle' : ''}${WALLPAPER ? ' ls-wallpaper' : ''}`} style={{ backgroundColor: theme.backgroundColor, color: theme.primaryColor }}>
-      <div className="ls-vis">
+      <div className={`ls-vis${switching ? ' switching' : ''}`}>
         <VisualizerRenderer
           mode={mode}
           visualizerTunings={appearance.visualizerTunings}

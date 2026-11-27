@@ -14,7 +14,8 @@ html, body, #root { height: 100%; margin: 0; }
 body { background: #0b0d14; overflow: hidden; }
 
 .ls-root { position: fixed; inset: 0; overflow: hidden; font-family: var(--ls-ui); }
-.ls-vis { position: absolute; inset: 0; z-index: 0; isolation: isolate; }
+.ls-vis { position: absolute; inset: 0; z-index: 0; isolation: isolate; transition: opacity .2s ease, filter .2s ease; }
+.ls-vis.switching { opacity: .08; filter: blur(6px); }
 .ls-root button, .ls-root input { font: inherit; color: inherit; }
 .ls-root button { cursor: pointer; }
 .ls-root :focus-visible { outline: 2px solid var(--ls-accent); outline-offset: 2px; }

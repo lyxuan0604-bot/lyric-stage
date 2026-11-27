@@ -1,7 +1,7 @@
 // 点歌墙: Folia's poster wall (Lattice) filled with YouTube Music songs. The wall shows one list at
 // a time (the play queue, search results, one of your playlists, or recent plays) with the song
 // that is playing blown up in the middle; clicking a poster plays the list from there.
-import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import type { MotionValue } from 'framer-motion';
 import { PlayerState, type Line, type SongResult, type Theme } from '../types';
 import type { LatticePlaybackActions } from '../components/app/lattice/LatticePlaybackProvider';
@@ -70,6 +70,7 @@ const WallPage: React.FC<Props> = (p) => {
   const [plSongs, setPlSongs] = useState<PickSong[]>([]);
   const [plOpen, setPlOpen] = useState<MyPlaylist | null>(null);
   const [note, setNote] = useState('');
+  const pressRef = useRef<{ poster: Element | null; at: number } | null>(null);
 
   useEffect(() => { if (tab === 'queue') p.onRefreshQueue(); }, [tab]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -145,7 +146,30 @@ const WallPage: React.FC<Props> = (p) => {
 
   return (
     <div className="ls-wall" role="dialog" aria-label="点歌">
-      <div className="ls-wall-stage">
+      <div
+        className="ls-wall-stage"
+        onPointerDownCapture={(e) => {
+          // The first click of a double-click grows the cover and moves the wall, so the second
+          // can land on another one: remember the cover the first press was on.
+          const poster = (e.target as Element).closest('.lattice-poster');
+          if (!pressRef.current || performance.now() - pressRef.current.at > 450) pressRef.current = { poster, at: performance.now() };
+        }}
+        onDoubleClick={(e) => {
+          const first = pressRef.current;
+          pressRef.current = null;
+          const poster = first && performance.now() - first.at < 700 ? first.poster : (e.target as Element).closest('.lattice-poster');
+          // Find the cover's song by its picture, or else by the title written on it.
+          const src = poster?.querySelector('img')?.getAttribute('src') || '';
+          let i = src ? list.findIndex((s) => bigArt(s) === src || src.includes(s.id)) : -1;
+          if (i < 0 && poster) {
+            const text = poster.textContent || '';
+            let best = 0;
+            list.forEach((s, k) => { if (s.title && text.includes(s.title) && s.title.length > best) { best = s.title.length; i = k; } });
+          }
+          if (i >= 0 && list[i].id !== p.current?.id) p.onPlayFrom(list, i, tab);
+          p.onClose();
+        }}
+      >
         {songs.length > 0 ? (
           <Suspense fallback={<div className="ls-wall-empty">正在铺封面墙…</div>}>
             <Lattice

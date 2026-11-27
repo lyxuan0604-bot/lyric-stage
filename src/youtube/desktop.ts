@@ -179,6 +179,7 @@ export class DesktopLink {
 
   forget() { this.close(); this.token = null; store.set(`desktopToken:${this.port}`, null); }
 
+  async song(): Promise<DesktopSong | null> { return (await this.raw('GET', '/api/v1/song')) as DesktopSong | null; }
   togglePlay() { return this.raw('POST', '/api/v1/toggle-play'); }
   next() { return this.raw('POST', '/api/v1/next'); }
   previous() { return this.raw('POST', '/api/v1/previous'); }
