@@ -101,15 +101,43 @@ const splitTranslation = (lrc: string) => {
 };
 
 export type LyricResult =
-  | { kind: 'synced'; lines: Line[] }
+  | { kind: 'synced' | 'estimated'; lines: Line[] }
   | { kind: 'plain' | 'instrumental' | 'none'; lines: Line[] };
 
-export const toLines = (rec: LrcRecord | null): LyricResult => {
+const fmtTag = (t: number) => {
+  const m = Math.floor(t / 60);
+  const sec = t - m * 60;
+  return `[${String(m).padStart(2, '0')}:${sec.toFixed(2).padStart(5, '0')}]`;
+};
+
+// Only untimed lyrics: spread the lines over the song so the animation still runs. Longer lines
+// get more time; the intro and outro get a little room. Rough, so the offset control matters.
+const estimateTimes = (plain: string, dur: number) => {
+  const rows = plain.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+    .filter((l) => !/^(作词|作曲|编曲|作詞|編曲|lyrics?|composer|词|曲)\s*[:：]/i.test(l));
+  if (!rows.length || dur < 20) return '';
+  const start = Math.min(18, dur * 0.08);
+  const end = dur * 0.95;
+  const weight = (l: string) => 2 + [...l].length;
+  const total = rows.reduce((a, l) => a + weight(l), 0);
+  let acc = 0;
+  return rows.map((l) => {
+    const t = start + (acc / total) * (end - start);
+    acc += weight(l);
+    return `${fmtTag(t)}${l}`;
+  }).join('\n');
+};
+
+export const toLines = (rec: LrcRecord | null, dur = 0): LyricResult => {
   if (rec?.syncedLyrics) {
     const { main, trans } = splitTranslation(rec.syncedLyrics);
     return { kind: 'synced', lines: parseLRC(main, trans).lines };
   }
   if (rec?.instrumental) return { kind: 'instrumental', lines: [] };
-  if (rec?.plainLyrics) return { kind: 'plain', lines: [] };
+  if (rec?.plainLyrics) {
+    const lrc = estimateTimes(rec.plainLyrics, dur);
+    if (lrc) return { kind: 'estimated', lines: parseLRC(lrc).lines };
+    return { kind: 'plain', lines: [] };
+  }
   return { kind: 'none', lines: [] };
 };

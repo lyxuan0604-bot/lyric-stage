@@ -145,15 +145,16 @@ const YouTubeStageApp: React.FC = () => {
 
   // ---------- lyric loading ----------
   const applyRecord = useCallback((rec: LrcRecord | null) => {
-    const res = toLines(rec);
+    const res = toLines(rec, playerRef.current?.getDuration?.() || rec?.duration || 0);
     setLines(res.lines);
     lineIndexRef.current = -1;
     setCurrentLineIndex(-1);
     setLyricNote(
       res.kind === 'synced' ? ''
-        : res.kind === 'instrumental' ? '这是一首纯音乐，没有歌词'
-          : res.kind === 'plain' ? '这首歌只找到了不带时间的歌词，没法跟着动。可以点“歌词”手动换一个'
-            : '没找到这首歌的歌词。可以点“歌词”手动找',
+        : res.kind === 'estimated' ? '这首歌只找到不带时间的歌词，已按歌曲长度估算每句的时间，可能对不准。可以在“歌词”里调快慢，或手动换一个'
+          : res.kind === 'instrumental' ? '这是一首纯音乐，没有歌词'
+            : res.kind === 'plain' ? '这首歌只找到了不带时间的歌词，没法跟着动。可以点“歌词”手动换一个'
+              : '没找到这首歌的歌词。可以点“歌词”手动找',
     );
   }, []);
 
@@ -772,7 +773,7 @@ const YouTubeStageApp: React.FC = () => {
             {coverUrl && <img src={coverUrl} alt="" />}
             <div className="ls-t">
               <b>{title || (ready ? '还没有歌曲' : '正在加载播放器…')}</b>
-              <small>{author || '点“点歌”搜一首，或者贴一个 YouTube Music 链接'}</small>
+              <small>{author ? author.replace(/\s*-\s*Topic$/i, '') : (title ? '' : '点“点歌”搜一首，或者贴一个 YouTube Music 链接')}</small>
             </div>
           </div>
           <div className="ls-transport">
