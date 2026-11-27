@@ -5,9 +5,12 @@
 // only to stay in line:
 // - The moment a report ticks over to the next second, the true time is just past that number,
 //   so that tick pins the clock to within a few hundredths of a second.
-// - Small differences are made up by running a little faster or slower for a moment, never by
-//   jumping back: a backward jump makes Folia redraw its lyrics from scratch (a visible flicker).
-// - Large differences are a seek, and are taken at once.
+// - Differences are made up by running a little faster or slower for a moment, never by
+//   jumping: Folia's lyric views wipe and re-fade their lyrics whenever time jumps (back at all,
+//   or forward by more than about 0.75s), which shows as flicker.
+// - Only a large difference (a seek, a new song) is taken at once.
+const SEEK = 2.5; // seconds off before it counts as a seek
+
 export class DesktopClock {
   base = 0;
   at = 0;
@@ -27,9 +30,9 @@ export class DesktopClock {
     return this.base + Math.max(0, (t - this.at) / 1000) * this.rate;
   }
 
-  private rebase(t: number) { this.base = this.now(t); this.at = t; }
+  private rebase(t: number) { this.base = this.now(t); this.at = Math.max(this.at, t); }
 
-  // A seek, a new song, or the user dragging the bar.
+  // A seek or a new song.
   set(position: number, t: number) {
     this.base = Math.max(0, position); this.at = t; this.rate = 1; this.lastReport = null;
   }
@@ -47,6 +50,14 @@ export class DesktopClock {
     this.rate = 1;
   }
 
+  // Run faster (behind) or slower (ahead) for the next 1.5s to close `error` seconds.
+  private steer(error: number, t: number) {
+    this.rebase(t);
+    if (!this.playing) { this.base += error; return; } // paused: nothing is moving, just put it right
+    this.rate = Math.abs(error) < 0.03 ? 1 : Math.min(1.8, Math.max(0.5, 1 + error * 0.8));
+    this.slewUntil = t + 1500;
+  }
+
   // `live`: the report comes from the app's running time updates (not a one-off reading).
   report(position: number, t: number, live: boolean) {
     const whole = Number.isInteger(position);
@@ -57,21 +68,19 @@ export class DesktopClock {
 
     if (!whole) {
       // A precise position (the app sends these after a seek).
-      if (Math.abs(current - position) > 0.3) this.set(position, t);
+      if (Math.abs(current - position) > SEEK) this.set(position, t);
+      else if (Math.abs(current - position) > 0.05) this.steer(position - current, t);
       return;
     }
     if (!ticked) {
-      // Somewhere inside second `position`: only act when clearly outside it.
-      if (current < position - 0.25 || current > position + 1.25) this.set(position + (this.playing ? 0.5 : 0), t);
+      // Somewhere inside second `position`.
+      const middle = position + (this.playing ? 0.5 : 0);
+      if (Math.abs(current - middle) > SEEK) this.set(middle, t);
+      else if (current < position - 0.25 || current > position + 1.25) this.steer(middle - current, t);
       return;
     }
     const target = position + 0.05;
-    const error = target - current;
-    if (Math.abs(error) > 1.6) { this.set(target, t); return; }
-    this.rebase(t);
-    if (error > 0.35) { this.base = target; this.rate = 1; return; } // behind: a small step forward is fine
-    // Close: drift into line over the next second or two.
-    this.rate = Math.abs(error) < 0.04 ? 1 : Math.min(1.15, Math.max(0.85, 1 + error * 0.6));
-    this.slewUntil = t + 1500;
+    if (Math.abs(target - current) > SEEK) { this.set(target, t); return; }
+    this.steer(target - current, t);
   }
 }
