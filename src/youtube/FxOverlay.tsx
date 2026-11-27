@@ -20,6 +20,8 @@ interface Props {
   secondary: string;
   audioPower: MotionValue<number>;
   audioBands: AudioBands;
+  // Real sound, when the page runs as a Wallpaper Engine wallpaper (128 levels: 64 left, 64 right).
+  liveAudio?: React.MutableRefObject<{ bins: number[]; at: number } | null>;
 }
 
 interface Spark { x: number; y: number; vx: number; vy: number; life: number; max: number; size: number; color: string }
@@ -67,6 +69,8 @@ const FxOverlay: React.FC<Props> = (props) => {
     let frame = 0;
     let last = performance.now();
     const spectrum = new Uint8Array(64);
+    let prevBass = 0;
+    let bassAvg = 0;
 
     const burst = (x: number, y: number, n: number, color: string, speed: number) => {
       for (let i = 0; i < n; i += 1) {
@@ -128,6 +132,38 @@ const FxOverlay: React.FC<Props> = (props) => {
       }
       lastT = t;
 
+      // Real sound from Wallpaper Engine, when there is some: it drives Folia's audio inputs
+      // directly, and a sudden rise in the bass is a beat (a kick and a burst of sparks).
+      const live = p.liveAudio?.current;
+      if (live && now - live.at < 600 && live.bins.length >= 128) {
+        const b = live.bins;
+        const band = (from: number, to: number) => {
+          let sum = 0;
+          for (let i = from; i < to; i += 1) sum += (b[i] || 0) + (b[i + 64] || 0);
+          return Math.min(1.5, sum / ((to - from) * 2));
+        };
+        const bass = band(0, 6); const lowMid = band(6, 14); const mid = band(14, 28); const vocal = band(20, 40); const treble = band(40, 64);
+        bassAvg = bassAvg * 0.95 + bass * 0.05;
+        if (bass - prevBass > 0.12 && bass > bassAvg * 1.25 && p.playing) {
+          energy += cfg.kickLine * 0.6;
+          if (on && cfg.wordSparks) burst(W * (0.2 + Math.random() * 0.6), H * (0.25 + Math.random() * 0.5), cfg.wordSparks * 2, Math.random() < 0.5 ? p.accent : p.secondary, 240);
+        }
+        prevBass = bass;
+        energy = Math.min(255, energy) * Math.exp(-dt * 4.2);
+        const to255 = (v: number, boost: number) => Math.min(255, Math.pow(Math.min(1, v), boost) * 255);
+        p.audioPower.set(Math.min(255, to255((bass + lowMid) / 2, 1.6) + energy * 0.3));
+        p.audioBands.bass.set(to255(bass, 1.4));
+        p.audioBands.lowMid.set(to255(lowMid, 1.5));
+        p.audioBands.mid.set(to255(mid, 1.5));
+        p.audioBands.vocal.set(to255(vocal, 1.3));
+        p.audioBands.treble.set(to255(treble, 1.5));
+        for (let i = 0; i < spectrum.length; i += 1) spectrum[i] = Math.min(255, ((b[i] || 0) + (b[i + 64] || 0)) * 0.5 * 255);
+        p.audioBands.spectrum?.set(new Uint8Array(spectrum));
+        draw(now, dt, cfg, on, p);
+        frame = requestAnimationFrame(tick);
+        return;
+      }
+
       // Pulse -> Folia's audio inputs (0..255, like its analyser output).
       energy = Math.min(255, energy) * Math.exp(-dt * 4.2);
       const breath = p.playing ? 38 + Math.sin(now / 700) * 10 : 12 + Math.sin(now / 2000) * 8;
@@ -144,8 +180,11 @@ const FxOverlay: React.FC<Props> = (props) => {
         spectrum[i] = Math.max(0, Math.min(255, level * (Math.exp(-k * 2.2) + 0.15 + wave) * (0.8 + Math.random() * 0.25)));
       }
       p.audioBands.spectrum?.set(new Uint8Array(spectrum));
+      draw(now, dt, cfg, on, p);
+      frame = requestAnimationFrame(tick);
+    };
 
-      // ---- draw ----
+    const draw = (now: number, dt: number, cfg: (typeof FLAIR)[Flair], on: boolean, p: Props) => {
       ctx.clearRect(0, 0, W, H);
       if (on) {
         while (motes.length < cfg.motes) motes.push({ x: Math.random(), y: Math.random(), r: 0.6 + Math.random() * 2, v: 0.008 + Math.random() * 0.03, p: Math.random() * 6 });
@@ -200,7 +239,6 @@ const FxOverlay: React.FC<Props> = (props) => {
       } else {
         sparks = []; rings = []; streaks = [];
       }
-      frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
     return () => { cancelAnimationFrame(frame); window.removeEventListener('resize', resize); };

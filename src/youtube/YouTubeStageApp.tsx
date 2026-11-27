@@ -23,6 +23,15 @@ import WallPage, { type WallTab } from './WallPage';
 import { DESKTOP_DEFAULT_PORT, DesktopError, DesktopLink, type DesktopEvent, type DesktopSong, type PickSong } from './desktop';
 
 const SOURCE_URL = 'https://github.com/lyxuan0604-bot/lyric-stage';
+
+// Opened as a Wallpaper Engine wallpaper (/wallpaper, or ?wallpaper): no controls, follows the
+// YouTube Music desktop app, and moves to the real sound Wallpaper Engine passes in.
+const WALLPAPER = (() => {
+  try {
+    const u = new URL(window.location.href);
+    return u.pathname.replace(/\/+$/, '') === '/wallpaper' || u.searchParams.has('wallpaper');
+  } catch { return false; }
+})();
 const FOLIA_URL = 'https://github.com/chthollyphile/folia-major';
 const SAMPLE = 'https://music.youtube.com/watch?v=YQHsXMglC9A';
 const EMPTY_SPECTRUM = new Uint8Array(0);
@@ -145,6 +154,7 @@ const YouTubeStageApp: React.FC = () => {
   const [desktopCover, setDesktopCover] = useState<string | null>(null);
   const desktopClockRef = useRef({ apiTime: 0, at: 0, playing: false, duration: 0 });
   const webListRef = useRef<PickSong[]>([]);
+  const liveAudioRef = useRef<{ bins: number[]; at: number } | null>(null);
 
   // ---------- flashiness ----------
   const [flair, setFlair] = useState<Flair>(() => store.get<Flair>('flair', 'showy'));
@@ -616,8 +626,29 @@ const YouTubeStageApp: React.FC = () => {
 
   // Reconnect on load if it was connected last time (no prompt: only with a saved permission).
   useEffect(() => {
+    if (WALLPAPER) { void connectDesktop(false); return; }
     if (store.get('desktopOn', false)) void connectDesktop(true);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // As a wallpaper there is nobody to press "连接": keep trying while the app is closed.
+  useEffect(() => {
+    if (!WALLPAPER || desktopStatus === 'on' || desktopStatus === 'connecting' || desktopStatus === 'approve') return undefined;
+    const id = window.setTimeout(() => { void connectDesktop(false); }, 10000);
+    return () => window.clearTimeout(id);
+  }, [desktopStatus, connectDesktop]);
+
+  // The wallpaper wrapper page forwards Wallpaper Engine's sound levels here.
+  useEffect(() => {
+    if (!WALLPAPER) return undefined;
+    const onMessage = (e: MessageEvent) => {
+      const d = e.data as { type?: unknown; bins?: unknown };
+      if (!d || d.type !== 'ls-audio' || !Array.isArray(d.bins) || d.bins.length < 128) return;
+      const bins = d.bins.slice(0, 128).map((v) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(2, v)) : 0));
+      liveAudioRef.current = { bins, at: performance.now() };
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, []);
 
   const prevSong = useCallback(() => {
     if (sourceRef.current === 'desktop') void linkRef.current?.previous().catch(desktopFailed);
@@ -737,7 +768,7 @@ const YouTubeStageApp: React.FC = () => {
   const shownLines = lines.length ? lines : NO_LYRIC_LINES;
 
   return (
-    <div className={`ls-root${hideChrome ? ' ls-idle' : ''}`} style={{ backgroundColor: theme.backgroundColor, color: theme.primaryColor }}>
+    <div className={`ls-root${hideChrome ? ' ls-idle' : ''}${WALLPAPER ? ' ls-wallpaper' : ''}`} style={{ backgroundColor: theme.backgroundColor, color: theme.primaryColor }}>
       <div className="ls-vis">
         <VisualizerRenderer
           mode={mode}
@@ -784,9 +815,17 @@ const YouTubeStageApp: React.FC = () => {
         secondary={theme.secondaryColor}
         audioPower={audioPower}
         audioBands={audioBands}
+        liveAudio={liveAudioRef}
       />
 
-      {lyricNote && <div className="ls-note" role="status">{lyricNote}</div>}
+      {WALLPAPER && desktopStatus !== 'on' && (
+        <div className="ls-wp-hint" role="status">
+          {desktopStatus === 'approve' ? '请在电脑版 YouTube Music 的弹窗里点“允许”'
+            : '歌词舞台壁纸：打开电脑版 YouTube Music，并开启它的 API Server 插件，这里会自动连上'}
+        </div>
+      )}
+
+      {lyricNote && !WALLPAPER && <div className="ls-note" role="status">{lyricNote}</div>}
 
       <div className={`ls-video${videoSmall ? ' small' : ''}${source === 'desktop' ? ' gone' : ''}`}>
         <div id="ls-yt" />
@@ -854,6 +893,9 @@ const YouTubeStageApp: React.FC = () => {
               <p>连上以后：用你自己的账号放歌（会员不受广告影响），搜歌没有次数限制，网页播放器放不了的歌也能放。</p>
             </>
           )}
+          <h3>做成桌面壁纸（Wallpaper Engine）</h3>
+          <p>下载壁纸包，解压后把整个文件夹放进 Wallpaper Engine 的 projects\\myprojects 文件夹，然后在 Wallpaper Engine 里选“歌词舞台”。它会自动连上电脑版 YouTube Music，并跟着真实的音乐律动。</p>
+          <div className="ls-row"><a className="ls-chip" href="/lyric-stage-wallpaper.zip" download>下载壁纸包</a></div>
           <h3>贴链接播放（网页播放器）</h3>
           <form className="ls-row" onSubmit={submitLink}>
             <input

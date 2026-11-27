@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>歌词舞台壁纸</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #0b0d14; overflow: hidden; }
+    iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; }
+  </style>
+</head>
+<body>
+  <!-- The lyric stage itself lives online; this page only frames it and passes on the sound. -->
+  <iframe id="stage" src="https://lyric-stage-lyxuan0604-bot.vercel.app/wallpaper" allow="autoplay; fullscreen; local-network-access"></iframe>
+  <script>
+    var stage = document.getElementById('stage');
+    var target = 'https://lyric-stage-lyxuan0604-bot.vercel.app';
+    // Wallpaper Engine hands web wallpapers 128 sound levels about 30 times a second.
+    if (window.wallpaperRegisterAudioListener) {
+      window.wallpaperRegisterAudioListener(function (levels) {
+        try { stage.contentWindow.postMessage({ type: 'ls-audio', bins: Array.prototype.slice.call(levels) }, target); } catch (e) {}
+      });
+    }
+  </script>
+</body>
+</html>
