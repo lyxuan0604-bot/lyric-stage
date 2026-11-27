@@ -16,7 +16,9 @@ import { buildObsAppearanceFromShortcode } from '../utils/obsWebAppearance';
 import type { DualTheme, Line, VisualizerMode } from '../types';
 import { ERROR_TEXT, loadYouTubeApi, parseLink, playableList, thumbUrl, type ParsedLink } from './youtube';
 import { autoFind, getLrc, guessTrack, searchLrc, toLines, type LrcRecord } from './lyrics';
-import { ExpiredError, GOOGLE_CLIENT_ID, listMyPlaylists, listPlaylistVideoIds, loadGsi, type MyPlaylist } from './google';
+import { ExpiredError, GOOGLE_CLIENT_ID, QuotaError, listMyPlaylists, listPlaylistSongs, loadGsi, searchSongs, type MyPlaylist, type Song } from './google';
+import { FLAIR_LABEL, analyseSong, intensityFor, type Flair } from './songMood';
+import FxOverlay from './FxOverlay';
 
 const SOURCE_URL = 'https://github.com/lyxuan0604-bot/lyric-stage';
 const FOLIA_URL = 'https://github.com/chthollyphile/folia-major';
@@ -37,7 +39,8 @@ const fmt = (s: number) => {
   return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
 };
 
-type Panel = 'none' | 'link' | 'modes' | 'library' | 'lyrics';
+type Panel = 'none' | 'pick' | 'modes' | 'lyrics';
+type PickTab = 'search' | 'lists' | 'link';
 interface Recent { id: string; title: string; author: string }
 
 const Icon: React.FC<{ d: string }> = ({ d }) => (
@@ -48,6 +51,7 @@ const I = {
   pause: 'M6 4h4v16H6zm8 0h4v16h-4z',
   prev: 'M6 5h2v14H6zM20 5v14L9 12z',
   next: 'M16 5h2v14h-2zM4 5v14l11-7z',
+  search: 'M10 3a7 7 0 0 1 5.6 11.2l4.6 4.6-1.4 1.4-4.6-4.6A7 7 0 1 1 10 3zm0 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10z',
   link: 'M10.6 13.4a1 1 0 0 1 0-1.4l3.4-3.4a3 3 0 1 1 4.2 4.2l-2 2-1.4-1.4 2-2a1 1 0 1 0-1.4-1.4L12 13.4a1 1 0 0 1-1.4 0zM13.4 10.6a1 1 0 0 1 0 1.4L10 15.4a3 3 0 1 1-4.2-4.2l2-2 1.4 1.4-2 2a1 1 0 1 0 1.4 1.4L12 10.6a1 1 0 0 1 1.4 0z',
   modes: 'M4 5h16v2H4zm0 6h10v2H4zm0 6h16v2H4zm13-7l4 2-4 2z',
   library: 'M4 4h2v16H4zm4 0h2v16H8zm5.5.6l1.9-.6 4.6 15.4-1.9.6z',
@@ -118,7 +122,17 @@ const YouTubeStageApp: React.FC = () => {
   const tokenClientRef = useRef<any>(null);
   const [signedIn, setSignedIn] = useState(false);
   const [playlists, setPlaylists] = useState<MyPlaylist[]>([]);
-  const [libNote, setLibNote] = useState('登录后可以直接放你在 YouTube Music 里的歌单和点过喜欢的歌');
+  const [libNote, setLibNote] = useState('登录后可以搜歌，也能打开你在 YouTube Music 里的歌单挑歌');
+  const [pickTab, setPickTab] = useState<PickTab>('search');
+  const [openList, setOpenList] = useState<{ pl: MyPlaylist; songs: Song[] } | null>(null);
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState<Song[] | null>(null);
+  const [searchNote, setSearchNote] = useState('');
+  const afterLoginRef = useRef<(() => void) | null>(null);
+
+  // ---------- flashiness ----------
+  const [flair, setFlair] = useState<Flair>(() => store.get<Flair>('flair', 'showy'));
+  const [effects, setEffects] = useState(() => store.get('effects', true));
 
   const remember = useCallback((r: Recent) => {
     if (!r.title) return;
@@ -272,7 +286,13 @@ const YouTubeStageApp: React.FC = () => {
     () => buildObsAppearanceFromShortcode(null, { isDaylight: false, transparent: false, visualizerOverride: mode }),
     [mode],
   );
-  const theme = builtinDualTheme.dark;
+  const mood = useMemo(() => analyseSong(lines), [lines]);
+  const theme = useMemo(() => ({
+    ...builtinDualTheme.dark,
+    animationIntensity: intensityFor(flair, mood.autoIntensity),
+    wordColors: flair === 'calm' ? [] : mood.wordColors,
+    lyricsIcons: mood.lyricsIcons,
+  }), [builtinDualTheme, flair, mood]);
   const { visualizerTheme, visualizerSubtitleTheme } = buildVisualizerTheme({
     appStyle: {},
     theme,
@@ -387,6 +407,9 @@ const YouTubeStageApp: React.FC = () => {
           tokenRef.current = resp.access_token;
           setSignedIn(true);
           void loadLibrary();
+          const next = afterLoginRef.current;
+          afterLoginRef.current = null;
+          next?.();
         },
         error_callback: (err: any) => setLibNote(err?.type === 'popup_closed'
           ? '登录窗口被关掉了，再点一次就行'
@@ -401,24 +424,76 @@ const YouTubeStageApp: React.FC = () => {
     tokenRef.current = null;
     setSignedIn(false);
     setPlaylists([]);
-    setLibNote('已退出。登录后可以直接放你在 YouTube Music 里的歌单和点过喜欢的歌');
+    setOpenList(null);
+    setResults(null);
+    setLibNote('已退出。登录后可以搜歌，也能打开你在 YouTube Music 里的歌单挑歌');
   };
 
-  const playMyPlaylist = async (pl: MyPlaylist) => {
+  const expired = () => {
+    tokenRef.current = null;
+    setSignedIn(false);
+    setLibNote('登录过期了，再点一次登录');
+    setSearchNote('登录过期了，再点一次登录');
+  };
+
+  const openPlaylist = async (pl: MyPlaylist) => {
     const token = tokenRef.current;
     if (!token) return;
     setLibNote(`正在读取「${pl.title}」…`);
     try {
-      const ids = await listPlaylistVideoIds(token, pl.id);
-      if (!ids.length) { setLibNote(`「${pl.title}」里没有能播放的歌`); return; }
-      playerRef.current?.loadPlaylist(ids, 0);
-      setLibNote(`正在放「${pl.title}」，共 ${ids.length} 首${ids.length >= 200 ? '（最多读前 200 首）' : ''}`);
-      setPanel('none');
+      const songs = await listPlaylistSongs(token, pl.id);
+      if (!songs.length) { setLibNote(`「${pl.title}」里没有能播放的歌`); return; }
+      setOpenList({ pl, songs });
+      setLibNote('');
     } catch (err) {
-      if (err instanceof ExpiredError) { tokenRef.current = null; setSignedIn(false); setLibNote('登录过期了，再点一次登录'); }
+      if (err instanceof ExpiredError) expired();
       else setLibNote('读取歌单失败，稍后再试');
     }
   };
+
+  // Play a list of songs starting at one of them; the rest follow as the queue.
+  const playSongs = (songs: Song[], index: number) => {
+    const p = playerRef.current;
+    if (!p?.loadPlaylist) { setMsg('播放器还在加载，请稍等几秒再试'); return; }
+    setMsg('');
+    p.loadPlaylist(songs.map((x) => x.id), index);
+    setPanel('none');
+  };
+
+  const runSearch = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const q = query.trim();
+    if (!q) return;
+    if (!tokenRef.current) {
+      afterLoginRef.current = () => { void runSearch(); };
+      setSearchNote('先登录 Google 账号才能搜歌（谷歌规定的），登录后会自动搜');
+      void signIn();
+      return;
+    }
+    setSearchNote('搜索中…');
+    try {
+      const list = await searchSongs(tokenRef.current, q);
+      setResults(list);
+      setSearchNote(list.length ? '' : '没搜到，换个说法试试，比如“歌手 + 歌名”');
+    } catch (err) {
+      if (err instanceof ExpiredError) expired();
+      else if (err instanceof QuotaError) setSearchNote('今天的免费搜索次数用完了，明天会自动恢复。现在可以用“我的歌单”或者贴链接');
+      else setSearchNote('搜索失败，检查一下网络再试');
+    }
+  };
+
+  const chooseFlair = (f: Flair) => { setFlair(f); store.set('flair', f); };
+  const toggleEffects = () => { setEffects((v) => { store.set('effects', !v); return !v; }); };
+
+  const songRow = (song: Song, key: string, onPick: () => void) => (
+    <li key={key}>
+      <button type="button" onClick={onPick} aria-current={song.id === videoId ? 'true' : undefined}>
+        {song.thumb ? <img src={song.thumb} alt="" loading="lazy" /> : <span className="ls-ph">♪</span>}
+        <span className="ls-t"><b>{song.title}</b><small>{song.channel}</small></span>
+        {song.id === videoId && <span className="ls-now">正在放</span>}
+      </button>
+    </li>
+  );
 
   // ---------- keyboard, fullscreen, auto-hide controls ----------
   const toggleFullscreen = useCallback(() => {
@@ -510,6 +585,18 @@ const YouTubeStageApp: React.FC = () => {
         />
       </div>
 
+      <FxOverlay
+        currentTime={currentTime}
+        lines={lines}
+        playing={playing}
+        flair={flair}
+        effects={effects}
+        accent={theme.accentColor}
+        secondary={theme.secondaryColor}
+        audioPower={audioPower}
+        audioBands={audioBands}
+      />
+
       {lyricNote && <div className="ls-note" role="status">{lyricNote}</div>}
 
       <div className={`ls-video${videoSmall ? ' small' : ''}`}>
@@ -518,39 +605,99 @@ const YouTubeStageApp: React.FC = () => {
 
       {panel !== 'none' && <div className="ls-scrim" onClick={() => setPanel('none')} />}
 
-      {panel === 'link' && (
-        <section className="ls-panel" aria-label="放一首歌">
-          <h2>放一首歌</h2>
-          <p>在 YouTube Music 里点“分享 → 复制链接”，贴到下面。单曲和歌单都可以。</p>
-          <form className="ls-row" onSubmit={submitLink}>
-            <input
-              id="ls-link"
-              autoFocus
-              value={linkText}
-              onChange={(e) => setLinkText(e.target.value)}
-              onPaste={(e) => {
-                const text = e.clipboardData.getData('text');
-                const link = parseLink(text);
-                if (link) { e.preventDefault(); setLinkText(text); playLink(link); setPanel('none'); }
-              }}
-              placeholder={SAMPLE}
-              aria-label="歌曲或歌单链接"
-            />
-            <button type="submit" className="ls-primary">播放</button>
-          </form>
-          {recent.length > 0 && (
+      {panel === 'pick' && (
+        <section className="ls-panel ls-pick" aria-label="点歌">
+          <div className="ls-head">
+            <div className="ls-tabs" role="tablist">
+              <button type="button" role="tab" aria-selected={pickTab === 'search'} onClick={() => setPickTab('search')}>搜歌</button>
+              <button type="button" role="tab" aria-selected={pickTab === 'lists'} onClick={() => setPickTab('lists')}>我的歌单</button>
+              <button type="button" role="tab" aria-selected={pickTab === 'link'} onClick={() => setPickTab('link')}>贴链接 · 最近</button>
+            </div>
+            {signedIn && <button type="button" className="ls-chip" onClick={signOut}>退出登录</button>}
+          </div>
+
+          {pickTab === 'search' && (
             <>
-              <h3>最近播放</h3>
-              <ul className="ls-list">
-                {recent.map((r) => (
-                  <li key={r.id}>
-                    <button type="button" onClick={() => { playLink({ v: r.id, list: null }); setPanel('none'); }}>
-                      <img src={`https://i.ytimg.com/vi/${r.id}/default.jpg`} alt="" loading="lazy" />
-                      <span className="ls-t"><b>{r.title}</b><small>{r.author}</small></span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
+              <form className="ls-row" onSubmit={(e) => void runSearch(e)}>
+                <input id="ls-q" autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder="歌名、歌手，比如：周杰伦 晴天" aria-label="搜歌" />
+                <button type="submit" className="ls-primary">搜索</button>
+              </form>
+              {!signedIn && !searchNote && <p>搜歌要先登录 Google 账号（谷歌规定的），点“搜索”会弹出登录窗口。</p>}
+              {searchNote && <p>{searchNote}</p>}
+              {results && results.length > 0 && (
+                <ul className="ls-list">
+                  {results.map((song, i) => songRow(song, `${song.id}-${i}`, () => playSongs(results, i)))}
+                </ul>
+              )}
+            </>
+          )}
+
+          {pickTab === 'lists' && (
+            <>
+              {!signedIn && (
+            <button type="button" className="ls-google" onClick={() => void signIn()}>
+              <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.7 13.3l7.9 6.1C12.5 13.7 17.8 9.5 24 9.5z" /><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.7 6c4.5-4.2 6.9-10.3 6.9-17.7z" /><path fill="#FBBC05" d="M10.6 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-7.9-6.1C1 16.6 0 20.2 0 24s1 7.4 2.7 10.7l7.9-6.1z" /><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.7-6c-2.2 1.5-5 2.3-8.2 2.3-6.2 0-11.5-4.2-13.4-9.9l-7.9 6.1C6.6 42.6 14.6 48 24 48z" /></svg>
+              用 Google 账号登录
+            </button>
+              )}
+              {libNote && <p>{libNote}</p>}
+              {openList ? (
+                <>
+                  <div className="ls-listhead">
+                    <button type="button" className="ls-chip" onClick={() => setOpenList(null)}>‹ 所有歌单</button>
+                    <b>{openList.pl.title}</b>
+                    <button type="button" className="ls-primary ls-small" onClick={() => playSongs(openList.songs, 0)}>全部播放</button>
+                  </div>
+                  <ul className="ls-list">
+                    {openList.songs.map((song, i) => songRow(song, `${song.id}-${i}`, () => playSongs(openList.songs, i)))}
+                  </ul>
+                </>
+              ) : playlists.length > 0 && (
+                <ul className="ls-list">
+                  {playlists.map((pl) => (
+                    <li key={pl.id}>
+                      <button type="button" onClick={() => void openPlaylist(pl)}>
+                        {pl.thumb ? <img src={pl.thumb} alt="" loading="lazy" /> : <span className="ls-ph">♥</span>}
+                        <span className="ls-t"><b>{pl.title}</b><small>{pl.count != null ? `${pl.count} 首` : '你点过“喜欢”的歌'}</small></span>
+                        <span className="ls-arrow">›</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
+          )}
+
+          {pickTab === 'link' && (
+            <>
+              <p>在 YouTube Music 里点“分享 → 复制链接”，贴到下面。单曲和歌单都可以。</p>
+              <form className="ls-row" onSubmit={submitLink}>
+                <input
+                  id="ls-link"
+                  value={linkText}
+                  onChange={(e) => setLinkText(e.target.value)}
+                  onPaste={(e) => {
+                    const text = e.clipboardData.getData('text');
+                    const link = parseLink(text);
+                    if (link) { e.preventDefault(); setLinkText(text); playLink(link); setPanel('none'); }
+                  }}
+                  placeholder={SAMPLE}
+                  aria-label="歌曲或歌单链接"
+                />
+                <button type="submit" className="ls-primary">播放</button>
+              </form>
+              {recent.length > 0 && (
+                <>
+                  <h3>最近播放</h3>
+                  <ul className="ls-list">
+                    {recent.map((r) => songRow(
+                      { id: r.id, title: r.title, channel: r.author, thumb: `https://i.ytimg.com/vi/${r.id}/default.jpg` },
+                      r.id,
+                      () => { playLink({ v: r.id, list: null }); setPanel('none'); },
+                    ))}
+                  </ul>
+                </>
+              )}
             </>
           )}
         </section>
@@ -558,7 +705,18 @@ const YouTubeStageApp: React.FC = () => {
 
       {panel === 'modes' && (
         <section className="ls-panel" aria-label="歌词动画">
-          <h2>歌词动画</h2>
+          <h2>华丽程度</h2>
+          <div className="ls-flair">
+            {(['calm', 'showy', 'wild'] as Flair[]).map((f) => (
+              <button key={f} type="button" aria-pressed={flair === f} onClick={() => chooseFlair(f)}>{FLAIR_LABEL[f]}</button>
+            ))}
+          </div>
+          <label className="ls-switch">
+            <input type="checkbox" checked={effects} onChange={toggleEffects} />
+            <span>火花、光环和光束特效</span>
+          </label>
+          <p>“华丽”和“狂野”会让字摆得更散、动得更猛，唱到“爱”“星”“雨”这类词会变色，背景还会飘出相应的小图标。</p>
+          <h2>动画样式</h2>
           <p>这些动画来自开源项目 Folia。</p>
           <div className="ls-modes">
             {VISUALIZER_REGISTRY.map((entry) => (
@@ -572,34 +730,6 @@ const YouTubeStageApp: React.FC = () => {
               </button>
             ))}
           </div>
-        </section>
-      )}
-
-      {panel === 'library' && (
-        <section className="ls-panel" aria-label="我的音乐库">
-          <div className="ls-head">
-            <h2>我的音乐库</h2>
-            {signedIn && <button type="button" className="ls-chip" onClick={signOut}>退出登录</button>}
-          </div>
-          {!signedIn && (
-            <button type="button" className="ls-google" onClick={() => void signIn()}>
-              <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.7 13.3l7.9 6.1C12.5 13.7 17.8 9.5 24 9.5z" /><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.7 6c4.5-4.2 6.9-10.3 6.9-17.7z" /><path fill="#FBBC05" d="M10.6 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-7.9-6.1C1 16.6 0 20.2 0 24s1 7.4 2.7 10.7l7.9-6.1z" /><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.7-6c-2.2 1.5-5 2.3-8.2 2.3-6.2 0-11.5-4.2-13.4-9.9l-7.9 6.1C6.6 42.6 14.6 48 24 48z" /></svg>
-              用 Google 账号登录
-            </button>
-          )}
-          <p>{libNote}</p>
-          {playlists.length > 0 && (
-            <ul className="ls-list">
-              {playlists.map((pl) => (
-                <li key={pl.id}>
-                  <button type="button" onClick={() => void playMyPlaylist(pl)}>
-                    {pl.thumb ? <img src={pl.thumb} alt="" loading="lazy" /> : <span className="ls-ph">♥</span>}
-                    <span className="ls-t"><b>{pl.title}</b><small>{pl.count != null ? `${pl.count} 首` : '你点过“喜欢”的歌'}</small></span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
         </section>
       )}
 
@@ -642,7 +772,7 @@ const YouTubeStageApp: React.FC = () => {
             {coverUrl && <img src={coverUrl} alt="" />}
             <div className="ls-t">
               <b>{title || (ready ? '还没有歌曲' : '正在加载播放器…')}</b>
-              <small>{author || '点“放歌”贴一个 YouTube Music 链接'}</small>
+              <small>{author || '点“点歌”搜一首，或者贴一个 YouTube Music 链接'}</small>
             </div>
           </div>
           <div className="ls-transport">
@@ -667,8 +797,7 @@ const YouTubeStageApp: React.FC = () => {
             </div>
           </div>
           <nav className="ls-tools">
-            <button type="button" className={`ls-tool${panel === 'link' ? ' on' : ''}`} onClick={() => setPanel(panel === 'link' ? 'none' : 'link')}><Icon d={I.link} /><span>放歌</span></button>
-            <button type="button" className={`ls-tool${panel === 'library' ? ' on' : ''}`} onClick={() => setPanel(panel === 'library' ? 'none' : 'library')}><Icon d={I.library} /><span>音乐库</span></button>
+            <button type="button" className={`ls-tool${panel === 'pick' ? ' on' : ''}`} onClick={() => setPanel(panel === 'pick' ? 'none' : 'pick')}><Icon d={I.search} /><span>点歌</span></button>
             <button type="button" className={`ls-tool${panel === 'modes' ? ' on' : ''}`} onClick={() => setPanel(panel === 'modes' ? 'none' : 'modes')}><Icon d={I.modes} /><span>动画</span></button>
             <button type="button" className={`ls-tool${panel === 'lyrics' ? ' on' : ''}`} onClick={() => setPanel(panel === 'lyrics' ? 'none' : 'lyrics')}><Icon d={I.lyrics} /><span>歌词</span></button>
             <button type="button" className="ls-tool" onClick={() => { const v = !videoSmall; setVideoSmall(v); store.set('videoSmall', v); }}><Icon d={I.video} /><span>{videoSmall ? '大视频' : '小视频'}</span></button>

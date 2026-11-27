@@ -140,3 +140,25 @@ body { background: #0b0d14; overflow: hidden; }
   .ls-video.small { width: 160px; }
   .ls-panel { bottom: calc(210px + env(safe-area-inset-bottom, 0px)); }
 }
+
+/* Effects layer above the visualizer (sparks, rings, light streaks, drifting glow). */
+.ls-fx { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none; mix-blend-mode: screen; }
+
+/* 点歌 panel */
+.ls-panel.ls-pick { width: min(640px, calc(100vw - 32px)); max-height: min(70vh, 640px); }
+.ls-tabs { display: flex; gap: 4px; padding: 3px; border: 1px solid var(--ls-line); border-radius: 999px; flex-wrap: wrap; }
+.ls-tabs button { border: 0; background: transparent; border-radius: 999px; padding: 6px 14px; font-size: 13px; color: var(--ls-muted); }
+.ls-tabs button[aria-selected="true"] { background: var(--ls-text); color: #11131b; }
+.ls-list button[aria-current="true"] { background: rgba(255, 213, 154, .12); }
+.ls-now { margin-left: auto; flex: none; font-size: 11px; padding: 2px 8px; border-radius: 999px; background: rgba(255, 213, 154, .2); color: var(--ls-accent); }
+.ls-arrow { margin-left: auto; flex: none; color: var(--ls-muted); font-size: 20px; }
+.ls-listhead { display: flex; align-items: center; gap: 10px; }
+.ls-listhead b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ls-primary.ls-small { padding: 6px 14px; font-size: 13px; }
+
+/* 华丽程度 */
+.ls-flair { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.ls-flair button { border: 1px solid var(--ls-line); background: rgba(255, 255, 255, .04); border-radius: 12px; padding: 10px; font-size: 15px; font-weight: 600; }
+.ls-flair button[aria-pressed="true"] { background: linear-gradient(120deg, #ffd59a, #ff8fb1); color: #1b1408; border-color: transparent; }
+.ls-switch { display: flex; align-items: center; gap: 8px; font-size: 14px; cursor: pointer; }
+.ls-switch input { width: 18px; height: 18px; accent-color: var(--ls-accent); }
