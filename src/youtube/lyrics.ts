@@ -60,6 +60,8 @@ export const guessTrack = (rawTitle: string, rawAuthor: string) => {
 const cjkOnly = (s: string) => (s.match(/[぀-ヿ㐀-鿿가-힯]+/g) || []).join(' ');
 
 const pickBest = (list: LrcRecord[], dur: number) => {
+  // A lyric file made for a version of a different length is timed for that version.
+  if (dur) list = list.filter((r) => !r.duration || Math.abs(r.duration - dur) <= 6);
   if (!list.length) return null;
   const score = (r: LrcRecord) => {
     let s = 0;

@@ -23,6 +23,7 @@ import { prefetchLyricStyles } from './prefetchModes';
 import { DesktopClock } from './desktopClock';
 import { findWordLyrics } from './wordLyrics';
 import { findKugouWordLyrics } from './kugouLyrics';
+import { findOriginalName } from './originalName';
 import WallPage, { type WallTab } from './WallPage';
 import { DESKTOP_DEFAULT_PORT, DesktopError, DesktopLink, type DesktopEvent, type DesktopSong, type PickSong } from './desktop';
 
@@ -209,10 +210,23 @@ const YouTubeStageApp: React.FC = () => {
     setFinderTrack(guess.track);
     setFinderArtist(guess.artist);
     // Word-by-word lyrics first (each word timed to the singing); line-by-line ones otherwise.
-    let words = await findWordLyrics(guess.track, guess.artist).catch(() => null);
+    // KuGou first: it knows each version's length, so it does not hand out lyrics timed for a
+    // different cut of the song. The AMLL database next.
+    let words = await findKugouWordLyrics(guess.track, guess.artist, dur).catch(() => null);
     if (token !== lyricTokenRef.current) return;
-    if (!words?.length) words = await findKugouWordLyrics(guess.track, guess.artist, dur).catch(() => null);
+    if (!words?.length) words = await findWordLyrics(guess.track, guess.artist, dur).catch(() => null);
     if (token !== lyricTokenRef.current) return;
+    // A Chinese song shown under its English name: look up its original name and try again.
+    let original: { track: string; artist: string } | null = null;
+    if (!words?.length) {
+      original = await findOriginalName(guess.track, guess.artist).catch(() => null);
+      if (token !== lyricTokenRef.current) return;
+      if (original) {
+        words = await findKugouWordLyrics(original.track, original.artist, dur).catch(() => null)
+          || await findWordLyrics(original.track, original.artist, dur).catch(() => null);
+        if (token !== lyricTokenRef.current) return;
+      }
+    }
     if (words?.length) {
       setLines(words);
       setLyricKind('words');
@@ -221,7 +235,8 @@ const YouTubeStageApp: React.FC = () => {
       setLyricNote('');
       return;
     }
-    const rec = await autoFind(guess, dur);
+    let rec = await autoFind(guess, dur);
+    if (!rec && original) rec = await autoFind(original, dur);
     if (token !== lyricTokenRef.current) return;
     applyRecord(rec);
   }, [applyRecord]);
@@ -877,7 +892,7 @@ const YouTubeStageApp: React.FC = () => {
           staticMode={appearance.staticMode}
           visualizerOpacity={appearance.visualizerOpacity}
           background={appearance.background}
-          lyricsFontScale={appearance.lyricsFontScale}
+          lyricsFontScale={(appearance.lyricsFontScale ?? 1) * (flair === 'wild' ? 0.82 : 1)}
           subtitleFontScale={appearance.subtitleFontScale}
           subtitleOverlayBackground={appearance.subtitleOverlayBackground}
           subtitleUpcomingLyricsBlur={appearance.subtitleUpcomingLyricsBlur}

@@ -33,15 +33,18 @@ export const findKugouWordLyrics = async (track: string, artist: string, durSec:
   const candidates: Candidate[] = Array.isArray(found?.candidates) ? found.candidates : [];
   const t = norm(track);
   const a = norm(artist);
-  // Only take a candidate whose title matches; prefer the right singer and length.
+  // Only a candidate with the same title counts, and its length must be close to the song
+  // playing: a different recording (a live or music-video cut) has different timings.
   const scored = candidates
     .map((c) => {
       const name = norm(c.song || '');
       if (!name || !(name === t || name.includes(t) || t.includes(name))) return null;
+      const off = durSec > 0 && c.duration ? Math.abs(c.duration / 1000 - durSec) : 0;
+      if (off > 6) return null;
       let s = name === t ? 4 : 2;
       const singer = norm(c.singer || '');
       if (a && singer && (singer.includes(a) || a.includes(singer))) s += 3;
-      if (durSec > 0 && c.duration) s -= Math.min(4, Math.abs(c.duration / 1000 - durSec) / 3);
+      s -= off / 2;
       return { c, s };
     })
     .filter((x): x is { c: Candidate; s: number } => !!x && x.s >= (a ? 4 : 2))

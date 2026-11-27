@@ -68,7 +68,8 @@ export const analyseSong = (lines: Line[]): SongMood => {
 export const intensityFor = (flair: Flair, auto: Theme['animationIntensity']): Theme['animationIntensity'] => {
   if (flair === 'calm') return 'calm';
   if (flair === 'wild') return 'chaotic';
-  return auto === 'calm' ? 'normal' : auto;
+  // 华丽 stays at normal: Folia's chaotic layouts blow single words up past the screen edge.
+  return 'normal';
 };
 
 export const FLAIR_LABEL: Record<Flair, string> = { calm: '安静', showy: '华丽', wild: '狂野' };

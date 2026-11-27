@@ -31,7 +31,7 @@ const scoreItem = (item: AmllApiSongItem, track: string, artist: string) => {
   return s;
 };
 
-export const findWordLyrics = async (track: string, artist: string): Promise<Line[] | null> => {
+export const findWordLyrics = async (track: string, artist: string, durSec = 0): Promise<Line[] | null> => {
   if (!track.trim()) return null;
   const simpleTrack = toSimplified(track);
   const queries: { musicName: string; artistName?: string }[] = [];
@@ -54,7 +54,12 @@ export const findWordLyrics = async (track: string, artist: string): Promise<Lin
   for (const { it } of ranked) {
     const data = (it.ncmMusicIds.length ? await fetchAmllDbLyrics('ncm', it.ncmMusicIds) : null)
       ?? (it.qqMusicIds.length ? await fetchAmllDbLyrics('qq', it.qqMusicIds) : null);
-    if (data?.lines?.length) return data.lines;
+    if (!data?.lines?.length) continue;
+    // The database has no song length to compare, so check the lyrics fit: lyrics that run on
+    // past the end of the song playing belong to a longer version with different timings.
+    const lastEnd = Math.max(...data.lines.map((l) => l.endTime || l.startTime));
+    if (durSec > 0 && lastEnd > durSec + 3) continue;
+    return data.lines;
   }
   return null;
 };
