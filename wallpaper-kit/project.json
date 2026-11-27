@@ -2,9 +2,26 @@
   "contentrating": "Everyone",
   "description": "歌词舞台：跟着电脑版 YouTube Music 显示 Folia 风格的歌词动画，随音乐律动。需要打开 YouTube Music 桌面版的 API Server 插件。",
   "file": "index.html",
-  "general": { "supportsaudioprocessing": true },
+  "general": {
+    "supportsaudioprocessing": true,
+    "properties": {
+      "lyricdelay": {
+        "order": 100,
+        "text": "歌词延后（毫秒）：蓝牙耳机约 200",
+        "type": "slider",
+        "min": -500,
+        "max": 1000,
+        "step": 10,
+        "value": 0,
+        "precision": 0,
+        "editable": true
+      }
+    }
+  },
   "preview": "preview.jpg",
-  "tags": ["Music"],
+  "tags": [
+    "Music"
+  ],
   "title": "歌词舞台 Lyric Stage",
   "type": "web",
   "visibility": "private"

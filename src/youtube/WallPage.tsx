@@ -129,14 +129,15 @@ const WallPage: React.FC<Props> = (p) => {
     canInvokeCommandById: () => false,
   }) as unknown as LatticePlaybackActions, [p.onPrev, p.onNext]);
 
-  const lyricSource: LatticeLyricSource = {
+  const lyricSource = useMemo<LatticeLyricSource>(() => ({
     currentTime: p.currentTime,
     currentLineIndex: p.lyricIndex,
     lines: p.lyricLines,
     theme: p.theme,
     subtitleTheme: p.subtitleTheme,
     paused: !p.playing,
-  };
+  }), [p.currentTime, p.lyricIndex, p.lyricLines, p.theme, p.subtitleTheme, p.playing]);
+  const lyrics = useMemo(() => ({ lines: p.lyricLines }), [p.lyricLines]);
 
   const emptyText = tab === 'queue'
     ? (p.source === 'desktop' ? '电脑版 YouTube Music 的播放队列是空的，先搜一首歌吧' : '现在没有播放队列。搜一首歌，或打开你的歌单')
@@ -175,7 +176,7 @@ const WallPage: React.FC<Props> = (p) => {
             <Lattice
               key={`${tab}:${plOpen?.id ?? ''}`}
               controls={controls}
-              lyrics={{ lines: p.lyricLines }}
+              lyrics={lyrics}
               lyricSource={lyricSource}
               lyricKeywordColoringEnabled={true}
               currentSong={currentSong}
@@ -232,4 +233,4 @@ const WallPage: React.FC<Props> = (p) => {
   );
 };
 
-export default WallPage;
+export default React.memo(WallPage);

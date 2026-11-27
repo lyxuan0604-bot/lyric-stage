@@ -220,3 +220,8 @@ body { background: #0b0d14; overflow: hidden; }
   background: rgba(14, 16, 24, .55); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
   border: 1px solid var(--ls-line); border-radius: 999px; padding: 10px 18px; color: var(--ls-text); font-size: 14px;
 }
+
+.ls-offset { flex-wrap: wrap; }
+.ls-delay { display: flex; align-items: center; gap: 10px; }
+.ls-delay input { flex: 1; min-width: 0; accent-color: var(--ls-accent); }
+.ls-delay b { min-width: 72px; text-align: right; font-weight: 500; font-variant-numeric: tabular-nums; }

@@ -113,6 +113,11 @@ const YouTubeStageApp: React.FC = () => {
   const [offset, setOffset] = useState(0);
   const offsetRef = useRef(0);
   offsetRef.current = offset;
+  // Headphone delay: Bluetooth sound reaches the ears ~0.1-0.3s after the picture, so the
+  // lyrics run early. One setting for every song, on top of each song's own offset.
+  const [audioDelay, setAudioDelay] = useState(() => store.get('audioDelay', 0));
+  const delayRef = useRef(0);
+  delayRef.current = audioDelay;
   const lyricTokenRef = useRef(0);
   const [finderTrack, setFinderTrack] = useState('');
   const [finderArtist, setFinderArtist] = useState('');
@@ -285,7 +290,7 @@ const YouTubeStageApp: React.FC = () => {
       const p = playerRef.current;
       if (sourceRef.current === 'desktop') {
         const time = desktopClockRef.current.now(now);
-        const lyricTime = time - offsetRef.current;
+        const lyricTime = time - offsetRef.current - delayRef.current;
         currentTime.set(lyricTime);
         const ls = linesRef.current;
         const idx = ls.length ? findLatestActiveLineIndex(ls, lyricTime) : -1;
@@ -296,7 +301,7 @@ const YouTubeStageApp: React.FC = () => {
         if (raw !== c.apiTime) { c.apiTime = raw; c.at = now; }
         const rate = p.getPlaybackRate?.() || 1;
         const time = c.playing ? c.apiTime + Math.min(1, (now - c.at) / 1000) * rate : c.apiTime;
-        const lyricTime = time - offsetRef.current;
+        const lyricTime = time - offsetRef.current - delayRef.current;
         currentTime.set(lyricTime);
         const ls = linesRef.current;
         const idx = ls.length ? findLatestActiveLineIndex(ls, lyricTime) : -1;
@@ -331,7 +336,8 @@ const YouTubeStageApp: React.FC = () => {
     wordColors: flair === 'calm' ? [] : mood.wordColors,
     lyricsIcons: mood.lyricsIcons,
   }), [builtinDualTheme, flair, mood]);
-  const { visualizerTheme, visualizerSubtitleTheme } = buildVisualizerTheme({
+  // Built once per theme: a fresh object on every render makes Folia's views redraw their lyrics.
+  const { visualizerTheme, visualizerSubtitleTheme } = useMemo(() => buildVisualizerTheme({
     appStyle: {},
     theme,
     lyricsFontStyle: theme.fontStyle,
@@ -344,7 +350,7 @@ const YouTubeStageApp: React.FC = () => {
     subtitleFontFamily: appearance.subtitleFontFamily,
     subtitleFontFallbackFamilies: appearance.subtitleFontFallbackFamilies,
     visualizerMode: appearance.mode,
-  });
+  }), [theme, appearance]);
 
   // ---------- actions ----------
   const playLink = useCallback((link: ParsedLink) => {
@@ -388,6 +394,12 @@ const YouTubeStageApp: React.FC = () => {
   // Fade the lyrics out, swap the style while they are dark, fade back in.
   const [switching, setSwitching] = useState(false);
   const switchTimerRef = useRef(0);
+  const changeDelay = useCallback((v: number) => {
+    const n = Math.round(Math.max(-0.5, Math.min(1, v)) * 100) / 100;
+    setAudioDelay(n);
+    store.set('audioDelay', n);
+  }, []);
+
   const chooseMode = (m: VisualizerMode) => {
     if (m === mode) return;
     store.set('foliaMode', m);
@@ -401,10 +413,10 @@ const YouTubeStageApp: React.FC = () => {
   useEffect(() => { prefetchLyricStyles(); }, []);
 
   const onLyricLineSeek = useCallback((lyricTimeSec: number) => {
-    if (sourceRef.current === 'desktop') { void linkRef.current?.seekTo(lyricTimeSec + offsetRef.current).catch(() => {}); return; }
+    if (sourceRef.current === 'desktop') { void linkRef.current?.seekTo(lyricTimeSec + offsetRef.current + delayRef.current).catch(() => {}); return; }
     const p = playerRef.current;
     if (!p?.seekTo) return;
-    p.seekTo(Math.max(0, lyricTimeSec + offsetRef.current), true);
+    p.seekTo(Math.max(0, lyricTimeSec + offsetRef.current + delayRef.current), true);
     p.playVideo();
   }, []);
 
@@ -688,14 +700,15 @@ const YouTubeStageApp: React.FC = () => {
   useEffect(() => {
     if (!WALLPAPER) return undefined;
     const onMessage = (e: MessageEvent) => {
-      const d = e.data as { type?: unknown; bins?: unknown };
+      const d = e.data as { type?: unknown; bins?: unknown; ms?: unknown };
+      if (d && d.type === 'ls-delay' && typeof d.ms === 'number' && Number.isFinite(d.ms)) { changeDelay(d.ms / 1000); return; }
       if (!d || d.type !== 'ls-audio' || !Array.isArray(d.bins) || d.bins.length < 128) return;
       const bins = d.bins.slice(0, 128).map((v) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(2, v)) : 0));
       liveAudioRef.current = { bins, at: performance.now() };
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, []);
+  }, [changeDelay]);
 
   const prevSong = useCallback(() => {
     if (sourceRef.current === 'desktop') void linkRef.current?.previous().catch(desktopFailed);
@@ -754,9 +767,18 @@ const YouTubeStageApp: React.FC = () => {
     if (sourceRef.current === 'desktop') void linkRef.current?.queue().then(setDesktopQueue).catch(() => {});
   }, []);
 
-  const nowSong: PickSong | null = videoId ? { id: videoId, title: title || '正在播放', channel: (author || '').replace(/\s*-\s*Topic$/i, ''), thumb: desktopCover } : null;
-  const wallQueue = source === 'desktop' ? desktopQueue : (webListRef.current.length ? webListRef.current : nowSong ? [nowSong] : []);
-  const wallRecent = recent.map((r) => ({ id: r.id, title: r.title, channel: r.author.replace(/\s*-\s*Topic$/i, ''), thumb: null }));
+  // Kept the same objects until something in them changes: the page refreshes its time readout
+  // four times a second, and new-but-equal objects made the cover wall redraw (flicker).
+  const nowSong = useMemo<PickSong | null>(() => (videoId
+    ? { id: videoId, title: title || '正在播放', channel: (author || '').replace(/\s*-\s*Topic$/i, ''), thumb: desktopCover }
+    : null), [videoId, title, author, desktopCover]);
+  const webList = webListRef.current;
+  const wallQueue = useMemo(() => (source === 'desktop' ? desktopQueue : (webList.length ? webList : nowSong ? [nowSong] : [])),
+    [source, desktopQueue, webList, nowSong]);
+  const wallRecent = useMemo(() => recent.map((r) => ({ id: r.id, title: r.title, channel: r.author.replace(/\s*-\s*Topic$/i, ''), thumb: null })), [recent]);
+  const wallSignIn = useCallback(() => { void signIn(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const closePanel = useCallback(() => setPanel('none'), []);
+  const openConnect = useCallback(() => setPanel('connect'), []);
 
   // ---------- keyboard, fullscreen, auto-hide controls ----------
   const toggleFullscreen = useCallback(() => {
@@ -895,7 +917,7 @@ const YouTubeStageApp: React.FC = () => {
           recent={wallRecent}
           playlists={playlists}
           signedIn={signedIn}
-          onSignIn={() => void signIn()}
+          onSignIn={wallSignIn}
           onRefreshQueue={refreshQueue}
           onSearch={wallSearch}
           onLoadPlaylist={wallLoadPlaylist}
@@ -904,8 +926,8 @@ const YouTubeStageApp: React.FC = () => {
           onPrev={prevSong}
           onNext={nextSong}
           onSeek={seekAbs}
-          onClose={() => setPanel('none')}
-          onOpenSettings={() => setPanel('connect')}
+          onClose={closePanel}
+          onOpenSettings={openConnect}
         />
       )}
 
@@ -996,11 +1018,35 @@ const YouTubeStageApp: React.FC = () => {
         <section className="ls-panel" aria-label="歌词">
           <h2>歌词</h2>
           <div className="ls-offset">
-            <span>歌词快慢</span>
-            <button type="button" className="ls-chip" onClick={() => bumpOffset(-0.3)} aria-label="歌词提早出现">−</button>
+            <span>这首歌</span>
+            <button type="button" className="ls-chip" onClick={() => bumpOffset(-0.5)} aria-label="歌词提早 0.5 秒">−0.5</button>
+            <button type="button" className="ls-chip" onClick={() => bumpOffset(-0.1)} aria-label="歌词提早 0.1 秒">−0.1</button>
             <b>{offset > 0 ? '+' : ''}{offset.toFixed(1)} 秒</b>
-            <button type="button" className="ls-chip" onClick={() => bumpOffset(0.3)} aria-label="歌词推迟出现">+</button>
+            <button type="button" className="ls-chip" onClick={() => bumpOffset(0.1)} aria-label="歌词推迟 0.1 秒">+0.1</button>
+            <button type="button" className="ls-chip" onClick={() => bumpOffset(0.5)} aria-label="歌词推迟 0.5 秒">+0.5</button>
           </div>
+          <p>“+”让歌词晚一点出现，“−”早一点。只对这首歌生效，会记住。</p>
+          <h3>耳机延迟（所有歌）</h3>
+          <div className="ls-delay">
+            <input
+              id="ls-delay"
+              type="range"
+              min={-0.5}
+              max={1}
+              step={0.02}
+              value={audioDelay}
+              onChange={(e) => changeDelay(Number(e.target.value))}
+              aria-label="耳机延迟"
+            />
+            <b>{audioDelay > 0 ? '+' : ''}{audioDelay.toFixed(2)} 秒</b>
+          </div>
+          <div className="ls-row">
+            <button type="button" className="ls-chip" onClick={() => changeDelay(0)}>有线耳机 / 外放（0）</button>
+            <button type="button" className="ls-chip" onClick={() => changeDelay(0.2)}>蓝牙耳机（约 0.2 秒）</button>
+            <button type="button" className="ls-chip" onClick={() => changeDelay(audioDelay - 0.02)}>−0.02</button>
+            <button type="button" className="ls-chip" onClick={() => changeDelay(audioDelay + 0.02)}>+0.02</button>
+          </div>
+          <p>戴蓝牙耳机时，声音会比画面晚一点，歌词就像在“抢拍”。往右拉，直到字和歌声对齐。</p>
           <h3>手动找歌词</h3>
           <p>改一下歌名或歌手再搜。点一个结果就会用它，下次放这首歌会记住。</p>
           <form className="ls-row" onSubmit={(e) => void runFinder(e)}>

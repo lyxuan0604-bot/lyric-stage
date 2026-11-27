@@ -14,6 +14,18 @@
   <script>
     var stage = document.getElementById('stage');
     var target = 'https://lyric-stage-lyxuan0604-bot.vercel.app';
+    // The "歌词延后" slider in Wallpaper Engine's wallpaper settings (milliseconds).
+    var delayMs = null;
+    function sendDelay() {
+      if (delayMs === null) return;
+      try { stage.contentWindow.postMessage({ type: 'ls-delay', ms: delayMs }, target); } catch (e) {}
+    }
+    window.wallpaperPropertyListener = {
+      applyUserProperties: function (props) {
+        if (props.lyricdelay) { delayMs = Number(props.lyricdelay.value) || 0; sendDelay(); }
+      }
+    };
+    stage.addEventListener('load', function () { setTimeout(sendDelay, 1500); });
     // Wallpaper Engine hands web wallpapers 128 sound levels about 30 times a second.
     if (window.wallpaperRegisterAudioListener) {
       window.wallpaperRegisterAudioListener(function (levels) {
