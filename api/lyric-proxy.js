@@ -1,7 +1,14 @@
-// Relay for KuGou's lyric service. Browsers cannot call it directly (no CORS), so the page asks
-// this function instead. It only forwards GET requests to the two KuGou lyric addresses below;
-// anything else is refused. No cookies or user data pass through it.
-const ALLOWED = new Set(['lyrics.kugou.com/search', 'lyrics.kugou.com/download']);
+// Relay for KuGou's lyric service and the song searches used to find a song's original
+// (Chinese) name when the player shows it in English. Browsers cannot call these directly (no
+// CORS), so the page asks this function instead. It only forwards GET requests to the addresses
+// below; anything else is refused. No cookies or user data pass through it.
+const ALLOWED = new Set([
+  'lyrics.kugou.com/search',
+  'lyrics.kugou.com/download',
+  'mobilecdn.kugou.com/api/v3/search/song',
+  'music.163.com/api/search/get/web',
+  'itunes.apple.com/search',
+]);
 
 export default async function handler(req, res) {
   if (req.method !== 'GET') {
