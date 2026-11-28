@@ -80,24 +80,8 @@ const I = {
   sync: 'M11 2h2v3h-2zM4.2 5.6l1.4-1.4 2.1 2.1-1.4 1.4zM16.3 6.3l2.1-2.1 1.4 1.4-2.1 2.1zM12 8a6 6 0 1 1 0 12 6 6 0 0 1 0-12zm-1 2v4.6l3.6 2.1 1-1.7-2.6-1.5V10z',
 };
 
-// Each song's own timing correction is remembered. The last few are also used as the starting
-// point for songs not corrected yet: if most songs needed the lyrics +0.3s later (headphones, the
-// desktop app's reporting), a new song starts at +0.3s too.
-const OFF_HISTORY = 'offHistory';
-const learnedOffset = () => {
-  const hist = store.get<{ id: string; v: number }[]>(OFF_HISTORY, []);
-  if (hist.length < 2) return 0;
-  const vals = hist.map((h) => h.v).sort((a, b) => a - b);
-  const mid = vals.length % 2 ? vals[(vals.length - 1) / 2] : (vals[vals.length / 2 - 1] + vals[vals.length / 2]) / 2;
-  const r = Math.round(mid * 20) / 20;
-  return Math.abs(r) < 0.1 ? 0 : r;
-};
-const rememberOffset = (id: string, v: number) => {
-  const hist = store.get<{ id: string; v: number }[]>(OFF_HISTORY, []).filter((h) => h.id !== id);
-  hist.push({ id, v });
-  store.set(OFF_HISTORY, hist.slice(-8));
-};
-const songOffset = (id: string) => store.get(`off:${id}`, learnedOffset());
+// Each song's own timing correction is remembered; a song never corrected starts at 0.
+const songOffset = (id: string) => store.get(`off:${id}`, 0);
 
 const YouTubeStageApp: React.FC = () => {
   const { t } = useTranslation();
@@ -299,6 +283,7 @@ const YouTubeStageApp: React.FC = () => {
     videoIdRef.current = id;
     setVideoId(id);
     setOffset(songOffset(id));
+    syncTapsRef.current = [];
     setMsg('');
     const p = playerRef.current;
     let d: any = {};
@@ -474,7 +459,7 @@ const YouTubeStageApp: React.FC = () => {
   const saveOffset = useCallback((n: number) => {
     setOffset(n);
     const id = videoIdRef.current;
-    if (id) { store.set(`off:${id}`, n); rememberOffset(id, n); }
+    if (id) store.set(`off:${id}`, n);
   }, []);
   const bumpOffset = (d: number) => saveOffset(Math.round((offsetRef.current + d) * 100) / 100);
 
@@ -702,6 +687,7 @@ const YouTubeStageApp: React.FC = () => {
     videoIdRef.current = song.videoId;
     setVideoId(song.videoId);
     setOffset(songOffset(song.videoId));
+    syncTapsRef.current = [];
     setTitle(song.title || '');
     setAuthor(song.artist || '');
     document.title = song.title ? `${song.title} · 歌词舞台` : '歌词舞台';
@@ -817,7 +803,7 @@ const YouTubeStageApp: React.FC = () => {
           lastCount = song.elapsedSeconds;
           // A reading asked for before the app's last play/pause message is out of date.
           // A slow answer is too vague about when it was true, so only quick ones are used.
-          const quick = performance.now() - asked < 250;
+          const quick = performance.now() - asked < 600;
           if ((moved || !c.playing) && quick && asked > stateEventAtRef.current + 300) c.report(song.elapsedSeconds, asked, false);
         }
         const isPlaying = !song.isPaused;
@@ -1159,6 +1145,7 @@ const YouTubeStageApp: React.FC = () => {
           <p>{syncNote || '听到新的一句刚开始唱的瞬间，点“现在”（或按回车）。点两三句会更准。'}</p>
           <div className="ls-sync-row">
             <button type="button" className="ls-sync-tap" onClick={(e) => { syncTap(); e.currentTarget.blur(); }}>现在</button>
+            <button type="button" className="ls-chip" onClick={() => { syncTapsRef.current = []; saveOffset(0); setSyncNote('已恢复为 0（这首歌不做调整）'); }}>恢复</button>
             <button type="button" className="ls-chip" onClick={endSync}>完成</button>
           </div>
         </div>
@@ -1176,7 +1163,7 @@ const YouTubeStageApp: React.FC = () => {
           <div className="ls-row">
             <button type="button" className="ls-primary" onClick={startSync}>对时：跟着歌声点一下</button>
           </div>
-          <p>字早了或晚了，就点“对时”，然后在听到新的一句刚开始唱时点“现在”。这首歌会自动对齐并记住；对过几首之后，新歌也会先按你平时的偏差调好。</p>
+          <p>字早了或晚了，就点“对时”，然后在听到新的一句刚开始唱时点“现在”。只调这一首歌，会记住；点歪了就按“恢复为 0”。</p>
           <div className="ls-offset">
             <span>这首歌</span>
             <button type="button" className="ls-chip" onClick={() => bumpOffset(-0.5)} aria-label="歌词提早 0.5 秒">−0.5</button>
@@ -1184,6 +1171,7 @@ const YouTubeStageApp: React.FC = () => {
             <b>{offset > 0 ? '+' : ''}{offset.toFixed(2)} 秒</b>
             <button type="button" className="ls-chip" onClick={() => bumpOffset(0.1)} aria-label="歌词推迟 0.1 秒">+0.1</button>
             <button type="button" className="ls-chip" onClick={() => bumpOffset(0.5)} aria-label="歌词推迟 0.5 秒">+0.5</button>
+            <button type="button" className="ls-chip" onClick={() => { syncTapsRef.current = []; saveOffset(0); }}>恢复为 0</button>
           </div>
           <p>“+”让歌词晚一点出现，“−”早一点。只对这首歌生效，会记住。</p>
           <h3>耳机延迟（所有歌）</h3>
