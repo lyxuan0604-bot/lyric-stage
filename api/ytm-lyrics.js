@@ -10,11 +10,13 @@ const PHONE = [
   { clientName: '26', clientVersion: '7.01.05', hl: 'en', gl: 'US' },
   { clientName: 'ANDROID_MUSIC', clientVersion: '7.27.52', androidSdkVersion: 30, hl: 'en', gl: 'US' },
   { clientName: 'IOS_MUSIC', clientVersion: '7.27.0', hl: 'en', gl: 'US' },
+  { clientName: 'ANDROID_MUSIC', clientVersion: '8.47.54', androidSdkVersion: 34, hl: 'en', gl: 'US' },
+  { clientName: 'WEB_REMIX', clientVersion: '1.20241106.01.00', hl: 'en', gl: 'US' },
 ];
 const timedOf = (page) => page?.contents?.elementRenderer?.newElement?.type?.componentType?.model
   ?.timedLyricsModel?.lyricsData?.timedLyricsData;
 
-const call = async (path, client, body) => {
+const call = async (path, client, body, visitorData) => {
   const r = await fetch(`${BASE}${path}?prettyPrint=false`, {
     method: 'POST',
     headers: {
@@ -22,7 +24,7 @@ const call = async (path, client, body) => {
       'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
       Origin: 'https://music.youtube.com',
     },
-    body: JSON.stringify({ ...body, context: { client } }),
+    body: JSON.stringify({ ...body, context: { client: visitorData ? { ...client, visitorData } : client } }),
     signal: AbortSignal.timeout(7000),
   });
   if (!r.ok) throw new Error(`${path} ${r.status}`);
@@ -53,19 +55,18 @@ export default async function handler(req, res) {
   };
   try {
     const next = await call('next', WEB, { videoId: v, isAudioOnly: true });
+    const visitorData = next?.responseContext?.visitorData;
     const browseId = lyricsBrowseId(next);
     if (!browseId) { send(200, { lines: null, reason: 'no-lyrics-tab' }, 'public, max-age=3600, s-maxage=86400'); return; }
     let timed = null;
     const seen = [];
     for (const client of PHONE) {
       try {
-        const page = await call('browse', client, { browseId });
-        if (req.query.debug === '1' && client === PHONE[0]) {
-          // Temporary: show the shape of the answer (keys and a little text only).
-          const shape = (o, d) => (d > 9 || o === null || typeof o !== 'object') ? (typeof o === 'string' ? o.slice(0, 30) : o)
-            : Array.isArray(o) ? [o.length, shape(o[0], d + 1)] : Object.fromEntries(Object.entries(o).slice(0, 12).map(([k, x]) => [k, shape(x, d + 1)]));
-          send(200, { shape: shape(page.contents, 0) }, 'no-store');
-          return;
+        const page = await call('browse', client, { browseId }, visitorData);
+        if (req.query.debug === '1') {
+          const t = timedOf(page);
+          seen.push(`${client.clientName} vd=${!!visitorData} n=${t?.length} first=${JSON.stringify(t?.[0] || null).slice(0, 160)}`);
+          continue;
         }
         const t = timedOf(page);
         seen.push(`${client.clientName}:${Object.keys(page?.contents || {}).join('+') || 'none'}`);
