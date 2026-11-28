@@ -24,6 +24,7 @@ import { DesktopClock } from './desktopClock';
 import { findWordLyrics } from './wordLyrics';
 import { findKugouWordLyrics } from './kugouLyrics';
 import { findOriginalName } from './originalName';
+import { autoShift, shiftLines } from './alignLyrics';
 import WallPage, { type WallTab } from './WallPage';
 import { DESKTOP_DEFAULT_PORT, DesktopError, DesktopLink, type DesktopEvent, type DesktopSong, type PickSong } from './desktop';
 
@@ -118,6 +119,9 @@ const YouTubeStageApp: React.FC = () => {
   const [lines, setLines] = useState<Line[]>([]);
   const [lyricNote, setLyricNote] = useState('');
   const [lyricKind, setLyricKind] = useState<'words' | 'lines' | 'estimated' | 'none'>('none');
+  // Word-by-word lyrics checked against other lyric files: moved by how many seconds, and how
+  // many files agreed (null: not checked / could not tell).
+  const [aligned, setAligned] = useState<{ shift: number; refs: number } | null>(null);
   const [currentLineIndex, setCurrentLineIndex] = useState(-1);
   const linesRef = useRef<Line[]>([]);
   linesRef.current = lines;
@@ -211,6 +215,7 @@ const YouTubeStageApp: React.FC = () => {
   const loadLyricsFor = useCallback(async (id: string, songTitle: string, songAuthor: string, dur: number) => {
     const token = ++lyricTokenRef.current;
     setLines([]);
+    setAligned(null);
     setLyricNote('正在找歌词…');
     const saved = store.get<number | null>(`lrc:${id}`, null);
     if (saved) {
@@ -239,14 +244,23 @@ const YouTubeStageApp: React.FC = () => {
         if (token !== lyricTokenRef.current) return;
       }
     }
-    if (words?.length) {
-      setLines(words);
+    const names = original ? [guess, original] : [guess];
+    // Show word-by-word lyrics at once, then check them against other lyric files made for this
+    // version and move them if they are off (automatic, nothing to press).
+    const showWords = (w: Line[], note: string) => {
+      setLines(w);
       setLyricKind('words');
       lineIndexRef.current = -1;
       setCurrentLineIndex(-1);
-      setLyricNote('');
-      return;
-    }
+      setLyricNote(note);
+      void autoShift(w, names, dur).then((r) => {
+        if (token !== lyricTokenRef.current || !r) return;
+        setAligned(r);
+        if (r.shift) setLines(shiftLines(w, r.shift));
+        setLyricNote('');
+      }).catch(() => {});
+    };
+    if (words?.length) { showWords(words, ''); return; }
     let rec = await autoFind(guess, dur);
     if (!rec && original) rec = await autoFind(original, dur);
     if (token !== lyricTokenRef.current) return;
@@ -256,19 +270,11 @@ const YouTubeStageApp: React.FC = () => {
     // closest one anyway rather than show no lyrics. Its timing may be off by a constant
     // amount, which 对时 fixes in two taps.
     const OTHER_VERSION = '这首歌只找到了其他版本的歌词，时间可能整体偏一点：点“对时”，跟着歌声点两下就能对齐';
-    const names = original ? [guess, original] : [guess];
     for (const n of names) {
       words = await findKugouWordLyrics(n.track, n.artist, dur, 40).catch(() => null)
         || await findWordLyrics(n.track, n.artist, 0).catch(() => null);
       if (token !== lyricTokenRef.current) return;
-      if (words?.length) {
-        setLines(words);
-        setLyricKind('words');
-        lineIndexRef.current = -1;
-        setCurrentLineIndex(-1);
-        setLyricNote(OTHER_VERSION);
-        return;
-      }
+      if (words?.length) { showWords(words, OTHER_VERSION); return; }
     }
     for (const n of names) {
       rec = await autoFind(n, dur, false);
@@ -1155,7 +1161,8 @@ const YouTubeStageApp: React.FC = () => {
         <section className="ls-panel" aria-label="歌词">
           <h2>歌词</h2>
           <p className="ls-kind">
-            {lyricKind === 'words' ? '✦ 这首歌用的是逐字歌词：每个字都跟着歌声亮起'
+            {lyricKind === 'words' && aligned ? `✦ 逐字歌词，已和其他 ${aligned.refs} 份歌词自动核对${aligned.shift ? `，整体挪了 ${aligned.shift > 0 ? '+' : ''}${aligned.shift.toFixed(2)} 秒` : '，时间一致'}`
+              : lyricKind === 'words' ? '✦ 这首歌用的是逐字歌词：每个字都跟着歌声亮起'
               : lyricKind === 'lines' ? '这首歌只找到了逐句歌词：每句的开始是准的，句子里每个字的节奏是估算的'
                 : lyricKind === 'estimated' ? '这首歌只找到了不带时间的歌词，时间是按歌曲长度估算的'
                   : '这首歌还没有歌词'}
