@@ -60,6 +60,13 @@ export default async function handler(req, res) {
     for (const client of PHONE) {
       try {
         const page = await call('browse', client, { browseId });
+        if (req.query.debug === '1' && client === PHONE[0]) {
+          // Temporary: show the shape of the answer (keys and a little text only).
+          const shape = (o, d) => (d > 9 || o === null || typeof o !== 'object') ? (typeof o === 'string' ? o.slice(0, 30) : o)
+            : Array.isArray(o) ? [o.length, shape(o[0], d + 1)] : Object.fromEntries(Object.entries(o).slice(0, 12).map(([k, x]) => [k, shape(x, d + 1)]));
+          send(200, { shape: shape(page.contents, 0) }, 'no-store');
+          return;
+        }
         const t = timedOf(page);
         seen.push(`${client.clientName}:${Object.keys(page?.contents || {}).join('+') || 'none'}`);
         if (Array.isArray(t) && t.length && t[0]?.cueRange) { timed = t; break; }
