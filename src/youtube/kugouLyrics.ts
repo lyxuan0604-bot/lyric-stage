@@ -23,7 +23,8 @@ const getJSON = async (url: string) => {
   return r.json();
 };
 
-export const findKugouWordLyrics = async (track: string, artist: string, durSec: number): Promise<Line[] | null> => {
+// `maxOff`: how many seconds longer or shorter than the song playing a version may be.
+export const findKugouWordLyrics = async (track: string, artist: string, durSec: number, maxOff = 6): Promise<Line[] | null> => {
   if (!track.trim()) return null;
   // KuGou's index is in Simplified Chinese and wants the song length; without them it finds nothing.
   const keyword = toSimplified(artist ? `${artist} - ${track}` : track);
@@ -34,20 +35,21 @@ export const findKugouWordLyrics = async (track: string, artist: string, durSec:
   const t = norm(track);
   const a = norm(artist);
   // Only a candidate with the same title counts, and its length must be close to the song
-  // playing: a different recording (a live or music-video cut) has different timings.
+  // playing: a different recording (a live or music-video cut) has different timings. It must be
+  // by the same singer too, unless title and length both match exactly (the singer's name may be
+  // written in another language: "Jay Chou" / 周杰伦).
   const scored = candidates
     .map((c) => {
       const name = norm(c.song || '');
       if (!name || !(name === t || name.includes(t) || t.includes(name))) return null;
       const off = durSec > 0 && c.duration ? Math.abs(c.duration / 1000 - durSec) : 0;
-      if (off > 6) return null;
-      let s = name === t ? 4 : 2;
+      if (off > maxOff) return null;
       const singer = norm(c.singer || '');
-      if (a && singer && (singer.includes(a) || a.includes(singer))) s += 3;
-      s -= off / 2;
-      return { c, s };
+      const sameSinger = !a || (!!singer && (singer.includes(a) || a.includes(singer)));
+      if (!sameSinger && !(name === t && off <= 3)) return null;
+      return { c, s: (name === t ? 4 : 2) + (sameSinger ? 3 : 0) - off / 2 };
     })
-    .filter((x): x is { c: Candidate; s: number } => !!x && x.s >= (a ? 4 : 2))
+    .filter((x): x is { c: Candidate; s: number } => !!x)
     .sort((x, y) => y.s - x.s);
   for (const { c } of scored.slice(0, 2)) {
     const dl = await getJSON(`https://lyrics.kugou.com/download?${new URLSearchParams({

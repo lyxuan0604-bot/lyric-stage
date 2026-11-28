@@ -59,9 +59,20 @@ export const guessTrack = (rawTitle: string, rawAuthor: string) => {
 
 const cjkOnly = (s: string) => (s.match(/[぀-ヿ㐀-鿿가-힯]+/g) || []).join(' ');
 
-const pickBest = (list: LrcRecord[], dur: number) => {
+// Same singer? Lower-case, one script, no spaces or punctuation; either name may contain the
+// other ("JOLIN蔡依林" / "蔡依林", "Rex Orange County" / "rex orange county").
+const artistKey = (s: string) => toSimplified(s || '').toLowerCase().replace(/[\s\-_'"“”‘’·・.,，。!！?？:：&、/()（）]/g, '');
+const sameArtist = (a: string, b: string) => {
+  const x = artistKey(a);
+  const y = artistKey(b);
+  return !!x && !!y && (x.includes(y) || y.includes(x));
+};
+
+const pickBest = (list: LrcRecord[], dur: number, strict: boolean, artist = '') => {
+  // A song with the same name by someone else is a different song.
+  if (artist) list = list.filter((r) => sameArtist(r.artistName, artist));
   // A lyric file made for a version of a different length is timed for that version.
-  if (dur) list = list.filter((r) => !r.duration || Math.abs(r.duration - dur) <= 6);
+  if (dur && strict) list = list.filter((r) => !r.duration || Math.abs(r.duration - dur) <= 6);
   if (!list.length) return null;
   const score = (r: LrcRecord) => {
     let s = 0;
@@ -73,7 +84,8 @@ const pickBest = (list: LrcRecord[], dur: number) => {
   return [...list].sort((a, b) => score(b) - score(a))[0];
 };
 
-export const autoFind = async (g: { track: string; artist: string }, dur: number) => {
+// `strict`: only lyrics made for a version of about the same length as the song playing.
+export const autoFind = async (g: { track: string; artist: string }, dur: number, strict = true) => {
   const tries: Record<string, string>[] = [];
   if (g.track && g.artist) tries.push({ track_name: g.track, artist_name: g.artist });
   if (g.track) tries.push({ q: [g.artist, g.track].filter(Boolean).join(' ') });
@@ -94,7 +106,7 @@ export const autoFind = async (g: { track: string; artist: string }, dur: number
   let fallback: LrcRecord | null = null;
   for (const params of tries) {
     const list = await searchLrc(params).catch(() => []);
-    const best = pickBest(list, dur);
+    const best = pickBest(list, dur, strict, g.artist);
     if (best?.syncedLyrics) return best;
     if (best && !fallback) fallback = best;
   }

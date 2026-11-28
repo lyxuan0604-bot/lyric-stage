@@ -266,7 +266,33 @@ const YouTubeStageApp: React.FC = () => {
     let rec = await autoFind(guess, dur);
     if (!rec && original) rec = await autoFind(original, dur);
     if (token !== lyricTokenRef.current) return;
+    if (rec) { applyRecord(rec); return; }
+
+    // Nothing made for this exact version (a music-video cut, a longer edit...): take the
+    // closest one anyway rather than show no lyrics. Its timing may be off by a constant
+    // amount, which 对时 fixes in two taps.
+    const OTHER_VERSION = '这首歌只找到了其他版本的歌词，时间可能整体偏一点：点“对时”，跟着歌声点两下就能对齐';
+    const names = original ? [guess, original] : [guess];
+    for (const n of names) {
+      words = await findKugouWordLyrics(n.track, n.artist, dur, 40).catch(() => null)
+        || await findWordLyrics(n.track, n.artist, 0).catch(() => null);
+      if (token !== lyricTokenRef.current) return;
+      if (words?.length) {
+        setLines(words);
+        setLyricKind('words');
+        lineIndexRef.current = -1;
+        setCurrentLineIndex(-1);
+        setLyricNote(OTHER_VERSION);
+        return;
+      }
+    }
+    for (const n of names) {
+      rec = await autoFind(n, dur, false);
+      if (token !== lyricTokenRef.current) return;
+      if (rec) break;
+    }
     applyRecord(rec);
+    if (rec?.syncedLyrics) setLyricNote(OTHER_VERSION);
   }, [applyRecord]);
 
   const onNewVideo = useCallback(async (id: string) => {
