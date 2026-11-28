@@ -7,6 +7,7 @@ const BASE = 'https://music.youtube.com/youtubei/v1/';
 const WEB = { clientName: 'WEB_REMIX', clientVersion: '1.20241106.01.00', hl: 'en', gl: 'US' };
 // The timed lyrics only come back to the phone apps' clients; tried in turn.
 const PHONE = [
+  { relay: true, clientName: '26', clientVersion: '7.01.05' },
   { clientName: '26', clientVersion: '7.01.05', hl: 'en', gl: 'US' },
   { clientName: 'ANDROID_MUSIC', clientVersion: '7.27.52', androidSdkVersion: 30, hl: 'en', gl: 'US' },
   { clientName: 'IOS_MUSIC', clientVersion: '7.27.0', hl: 'en', gl: 'US' },
@@ -16,8 +17,12 @@ const PHONE = [
 const timedOf = (page) => page?.contents?.elementRenderer?.newElement?.type?.componentType?.model
   ?.timedLyricsModel?.lyricsData?.timedLyricsData;
 
-const call = async (path, client, body, visitorData) => {
-  const r = await fetch(`${BASE}${path}?prettyPrint=false`, {
+// The YouTube Music desktop app's lyrics plugin asks for the lyrics page through this relay
+// (YouTube only times the lyrics for requests it accepts from its phone apps).
+const PLUGIN_RELAY = 'https://ytmbrowseproxy.zvz.be/';
+
+const call = async (path, client, body, visitorData, base = BASE) => {
+  const r = await fetch(`${base}${path}?prettyPrint=false`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -62,7 +67,10 @@ export default async function handler(req, res) {
     const seen = [];
     for (const client of PHONE) {
       try {
-        const page = await call('browse', client, { browseId }, visitorData);
+        const { relay, ...c } = client;
+        const page = relay
+          ? await call('browse', c, { browseId }, undefined, PLUGIN_RELAY)
+          : await call('browse', c, { browseId }, visitorData);
         if (req.query.debug === '1') {
           const t = timedOf(page);
           seen.push(`${client.clientName} vd=${!!visitorData} n=${t?.length} first=${JSON.stringify(t?.[0] || null).slice(0, 160)}`);
