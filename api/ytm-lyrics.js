@@ -5,7 +5,14 @@
 // "synced lyrics" plugin uses; nothing about the visitor is sent, only the video id.
 const BASE = 'https://music.youtube.com/youtubei/v1/';
 const WEB = { clientName: 'WEB_REMIX', clientVersion: '1.20241106.01.00', hl: 'en', gl: 'US' };
-const IOS = { clientName: 'IOS_MUSIC', clientVersion: '7.01.05', hl: 'en', gl: 'US' };
+// The timed lyrics only come back to the phone apps' clients; tried in turn.
+const PHONE = [
+  { clientName: '26', clientVersion: '7.01.05', hl: 'en', gl: 'US' },
+  { clientName: 'ANDROID_MUSIC', clientVersion: '7.27.52', androidSdkVersion: 30, hl: 'en', gl: 'US' },
+  { clientName: 'IOS_MUSIC', clientVersion: '7.27.0', hl: 'en', gl: 'US' },
+];
+const timedOf = (page) => page?.contents?.elementRenderer?.newElement?.type?.componentType?.model
+  ?.timedLyricsModel?.lyricsData?.timedLyricsData;
 
 const call = async (path, client, body) => {
   const r = await fetch(`${BASE}${path}?prettyPrint=false`, {
@@ -48,11 +55,20 @@ export default async function handler(req, res) {
     const next = await call('next', WEB, { videoId: v, isAudioOnly: true });
     const browseId = lyricsBrowseId(next);
     if (!browseId) { send(200, { lines: null, reason: 'no-lyrics-tab' }, 'public, max-age=3600, s-maxage=86400'); return; }
-    const page = await call('browse', IOS, { browseId });
-    const timed = page?.contents?.elementRenderer?.newElement?.type?.componentType?.model
-      ?.timedLyricsModel?.lyricsData?.timedLyricsData;
-    if (!Array.isArray(timed) || !timed.length || !timed[0]?.cueRange) {
-      send(200, { lines: null, reason: 'not-synced' }, 'public, max-age=3600, s-maxage=86400');
+    let timed = null;
+    const seen = [];
+    for (const client of PHONE) {
+      try {
+        const page = await call('browse', client, { browseId });
+        const t = timedOf(page);
+        seen.push(`${client.clientName}:${Object.keys(page?.contents || {}).join('+') || 'none'}`);
+        if (Array.isArray(t) && t.length && t[0]?.cueRange) { timed = t; break; }
+      } catch (e) {
+        seen.push(`${client.clientName}:${String(e?.message || e).slice(0, 40)}`);
+      }
+    }
+    if (!timed) {
+      send(200, { lines: null, reason: 'not-synced', seen }, 'public, max-age=3600, s-maxage=86400');
       return;
     }
     const lines = timed.map((it) => ({
