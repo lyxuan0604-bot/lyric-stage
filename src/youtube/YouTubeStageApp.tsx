@@ -706,9 +706,17 @@ const YouTubeStageApp: React.FC = () => {
   // When the app last said "playing" / "paused" itself. A reading asked for before that is older
   // news and must not undo it (pause, and a reading that left just before says "playing").
   const stateEventAtRef = useRef(0);
+  // 连接诊断: the last messages from the desktop app, to show what the page heard.
+  const diagRef = useRef<{ at: number; text: string }[]>([]);
+  const diag = useCallback((text: string) => {
+    diagRef.current = [...diagRef.current.slice(-11), { at: performance.now(), text }];
+  }, []);
   const onDesktopEvent = useCallback((e: DesktopEvent) => {
     const c = desktopClockRef.current;
     const now = performance.now();
+    const kind = e.type === 'PLAYER_STATE_CHANGED' ? '播放/暂停消息' : e.type === 'POSITION_CHANGED' ? '进度消息'
+      : e.type === 'VIDEO_CHANGED' ? '换歌消息' : e.type === 'PLAYER_INFO' ? '连上时的状态' : String(e.type);
+    diag(`${kind}${typeof e.isPlaying === 'boolean' ? (e.isPlaying ? ' 播放' : ' 暂停') : ''}${typeof e.position === 'number' ? ` ${e.position.toFixed(1)}秒` : ''}`);
     if (e.song) onDesktopSong(e.song);
     if (typeof e.isPlaying === 'boolean') stateEventAtRef.current = now;
     if (typeof e.isPlaying === 'boolean' && e.isPlaying !== c.playing) { c.setPlaying(e.isPlaying, now); setPlaying(e.isPlaying); }
@@ -717,7 +725,7 @@ const YouTubeStageApp: React.FC = () => {
       else c.report(e.position, now, e.type === 'POSITION_CHANGED');
     }
     if (e.type === 'VIDEO_CHANGED') { void linkRef.current?.queue().then(setDesktopQueue).catch(() => {}); }
-  }, [onDesktopSong]);
+  }, [onDesktopSong, diag]);
 
   const desktopFailed = useCallback((err: unknown) => {
     const kind = err instanceof DesktopError ? err.kind : 'failed';
@@ -813,12 +821,14 @@ const YouTubeStageApp: React.FC = () => {
           if ((moved || !c.playing) && quick && asked > stateEventAtRef.current + 300) c.report(song.elapsedSeconds, asked, false);
         }
         const isPlaying = !song.isPaused;
+        const took = Math.round(performance.now() - asked);
+        diag(`读取：${song.isPaused === true ? '暂停' : song.isPaused === false ? '播放' : '没说'} ${song.elapsedSeconds ?? '?'}秒（${took}毫秒）${asked > stateEventAtRef.current + 300 ? '' : ' 太旧没用'}`);
         if (isPlaying !== c.playing && asked > stateEventAtRef.current + 300) { c.setPlaying(isPlaying, asked); setPlaying(isPlaying); }
         onDesktopSong(song);
-      }).catch(() => {}).finally(() => { busy = false; });
+      }).catch((err) => { diag(`读取失败：${String(err?.message || err).slice(0, 40)}`); }).finally(() => { busy = false; });
     }, 3000);
     return () => window.clearInterval(id);
-  }, [source, onDesktopSong]);
+  }, [source, onDesktopSong, diag]);
 
   // As a wallpaper there is nobody to press "连接": keep trying while the app is closed.
   useEffect(() => {
@@ -950,6 +960,15 @@ const YouTubeStageApp: React.FC = () => {
     };
   }, []);
 
+  // ---------- 连接诊断 overlay ----------
+  const [showDiag, setShowDiag] = useState(false);
+  const [, setDiagTick] = useState(0);
+  useEffect(() => {
+    if (!showDiag) return undefined;
+    const id = window.setInterval(() => setDiagTick((n) => n + 1), 500);
+    return () => window.clearInterval(id);
+  }, [showDiag]);
+
   // ---------- progress bar ----------
   const [seekValue, setSeekValue] = useState<number | null>(null);
   const [shownTime, setShownTime] = useState(0);
@@ -1063,6 +1082,22 @@ const YouTubeStageApp: React.FC = () => {
         />
       )}
 
+      {showDiag && !WALLPAPER && (() => {
+        const now = performance.now();
+        const c = desktopClockRef.current;
+        return (
+          <div className="ls-diag" role="status">
+            <b>连接诊断</b>（截图发给 Claude）
+            <div>网页认为：{source !== 'desktop' ? '没连电脑版' : c.playing ? '正在播放' : '已暂停'} · {c.now(now).toFixed(1)}秒 · 连接{desktopStatus === 'on' ? '正常' : `：${desktopStatus}`}</div>
+            {diagRef.current.length === 0 && <div>还没收到电脑版的任何消息</div>}
+            {[...diagRef.current].reverse().map((d, i) => (
+              <div key={i}>{((now - d.at) / 1000).toFixed(1)}秒前　{d.text}</div>
+            ))}
+            <button type="button" className="ls-chip" onClick={() => setShowDiag(false)}>关闭</button>
+          </div>
+        );
+      })()}
+
       {panel === 'connect' && (
         <section className="ls-panel" aria-label="连接">
           <h2>用电脑版 YouTube Music 放歌</h2>
@@ -1076,6 +1111,7 @@ const YouTubeStageApp: React.FC = () => {
           {desktopStatus === 'on' ? (
             <div className="ls-row">
               <button type="button" className="ls-chip" onClick={goWeb}>断开，改回网页播放器</button>
+              <button type="button" className="ls-chip" onClick={() => { setShowDiag((v) => !v); setPanel('none'); }}>{showDiag ? '关闭连接诊断' : '显示连接诊断'}</button>
             </div>
           ) : (
             <>

@@ -244,3 +244,12 @@ body { background: #0b0d14; overflow: hidden; }
 }
 .ls-sync .ls-sync-tap:active { transform: scale(.94); filter: brightness(1.1); }
 @media (max-width: 640px) { .ls-sync { bottom: 200px; } }
+
+/* 连接诊断 */
+.ls-diag {
+  position: fixed; top: 12px; left: 12px; z-index: 60; max-width: min(440px, calc(100vw - 24px));
+  padding: 10px 12px; border-radius: 12px; background: rgba(10, 10, 14, .86); color: #e8e8ee;
+  font: 12px/1.6 ui-monospace, Menlo, Consolas, monospace; box-shadow: 0 8px 30px rgba(0, 0, 0, .4);
+}
+.ls-diag b { color: #f5c977; }
+.ls-diag .ls-chip { margin-top: 6px; }
