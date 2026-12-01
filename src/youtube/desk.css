@@ -13,15 +13,41 @@ html, body, #root { background: transparent !important; margin: 0; height: 100%;
   background: rgba(255, 255, 255, .16); color: #fff;
 }
 .desk-bar button:hover { background: rgba(255, 255, 255, .3); }
+.desk-stage {
+  display: grid; place-items: center; max-width: 100%;
+  filter: drop-shadow(0 0 2px rgba(0, 0, 0, .9)) drop-shadow(0 2px 6px rgba(0, 0, 0, .55));
+}
 .desk-line {
-  font-weight: 800; letter-spacing: .02em; text-align: center; white-space: nowrap; overflow: hidden; max-width: 100%;
-  filter: drop-shadow(0 0 2px rgba(0, 0, 0, .95)) drop-shadow(0 2px 6px rgba(0, 0, 0, .6));
+  grid-area: 1 / 1; font-weight: 800; letter-spacing: .02em; text-align: center; white-space: nowrap;
+  overflow: visible; max-width: 100%;
 }
+.desk-entering { animation: deskIn .45s cubic-bezier(.2, .8, .2, 1) both; }
+.desk-leaving { color: rgba(255, 255, 255, .55); animation: deskOut .45s ease-in both; pointer-events: none; }
+@keyframes deskIn { from { opacity: 0; transform: translateY(.5em) scale(.96); filter: blur(6px); } to { opacity: 1; transform: none; filter: blur(0); } }
+@keyframes deskOut { from { opacity: .9; transform: none; } to { opacity: 0; transform: translateY(-.7em) scale(.97); filter: blur(4px); } }
+
 .desk-word {
-  white-space: pre;
-  color: transparent; -webkit-background-clip: text; background-clip: text;
-  background-image: linear-gradient(90deg, #ffe08a 0%, rgba(255, 255, 255, .92) 0%);
+  --p: 0%; --base: rgba(255, 255, 255, .9);
+  display: inline-block; white-space: pre; color: transparent; -webkit-background-clip: text; background-clip: text;
+  background-image: linear-gradient(90deg, var(--hi1) 0%, var(--hi2) var(--p), var(--base) var(--p));
+  transition: transform .2s cubic-bezier(.3, 1.6, .5, 1), filter .25s ease;
 }
+.desk-word[data-state="on"] { transform: translateY(-.09em) scale(1.08); animation: deskPop .32s cubic-bezier(.3, 1.8, .5, 1); }
+@keyframes deskPop { 0% { transform: translateY(0) scale(1); } 60% { transform: translateY(-.16em) scale(1.14); } 100% { transform: translateY(-.09em) scale(1.08); } }
+
+/* 霓虹: coloured glow around the word being sung */
+.desk-neon .desk-word[data-state="on"] { filter: drop-shadow(0 0 .18em var(--hi1)) drop-shadow(0 0 .45em var(--hi2)); }
+.desk-neon .desk-word[data-state="done"] { filter: drop-shadow(0 0 .12em var(--hi2)); }
+
+/* 卡拉OK: classic outlined karaoke text */
+.desk-karaoke .desk-word { --base: #ffffff; -webkit-text-stroke: .045em rgba(10, 10, 20, .9); paint-order: stroke fill; }
+.desk-karaoke .desk-word[data-state="on"] { transform: scale(1.05); animation: none; }
+
+/* 封面渐变: the cover's colours sweep across the whole line */
+.desk-cover .desk-word { --base: rgba(255, 255, 255, .75); }
+.desk-cover .desk-word[data-state="on"], .desk-cover .desk-word[data-state="done"] { filter: drop-shadow(0 0 .3em color-mix(in srgb, var(--hi1) 70%, transparent)); }
+.desk-cover .desk-next { color: color-mix(in srgb, var(--hi2) 55%, white); }
+
 .desk-next {
   color: rgba(255, 255, 255, .7); font-weight: 600; text-align: center; white-space: nowrap; overflow: hidden; max-width: 100%;
   filter: drop-shadow(0 0 2px rgba(0, 0, 0, .9));

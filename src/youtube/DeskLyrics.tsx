@@ -6,6 +6,7 @@ import type { Line } from '../types';
 import { DesktopClock } from './desktopClock';
 import { DESKTOP_DEFAULT_PORT, DesktopError, DesktopLink, type DesktopEvent, type DesktopSong } from './desktop';
 import { findSongLyrics } from './lyricSearch';
+import { extractColors } from '../utils/colorExtractor';
 import './desk.css';
 
 interface Bridge {
@@ -21,8 +22,24 @@ const store = {
   set(k: string, v: unknown) { try { localStorage.setItem(`desk:${k}`, JSON.stringify(v)); } catch { /* ignore */ } },
 };
 
-const HI = '#ffe08a';
-const BASE = 'rgba(255,255,255,0.92)';
+type DeskStyle = 'neon' | 'karaoke' | 'cover';
+const STYLE_NAMES: Record<DeskStyle, string> = { neon: '霓虹', karaoke: '卡拉OK', cover: '封面渐变' };
+const STYLE_ORDER: DeskStyle[] = ['neon', 'karaoke', 'cover'];
+// Colour pairs for songs whose cover cannot be read: picked by the song's name.
+const PALETTES: [string, string][] = [
+  ['#ff6fd8', '#7f7bff'], ['#43e8d8', '#3a7bff'], ['#ffd36e', '#ff6a5c'], ['#9cff8f', '#2fd4ff'],
+  ['#ff9a8b', '#ff6a88'], ['#c58bff', '#62e0ff'], ['#ffe08a', '#ff8a3d'],
+];
+const hashPalette = (s: string) => PALETTES[[...s].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % PALETTES.length];
+// Lighten a cover colour so it reads well as glowing text.
+const brighten = (hex: string) => {
+  const m = hex.match(/^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i);
+  if (!m) return hex;
+  const c = [m[1], m[2], m[3]].map((x) => parseInt(x, 16));
+  const lum = (0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]) / 255;
+  const k = lum < 0.6 ? 0.6 - lum : 0;
+  return `rgb(${c.map((v) => Math.round(v + (255 - v) * k)).join(',')})`;
+};
 
 const lineIndexAt = (lines: Line[], t: number) => {
   let idx = -1;
@@ -40,6 +57,10 @@ const DeskLyrics: React.FC = () => {
   const [hover, setHover] = useState(false);
   const [locked, setLocked] = useState(false);
   const [size, setSize] = useState(() => store.get('size', 34));
+  const [look, setLook] = useState<DeskStyle>(() => store.get<DeskStyle>('style', 'neon'));
+  const [colors, setColors] = useState<[string, string]>(PALETTES[0]);
+  // The line that just finished, floating away while the new one comes in.
+  const [leaving, setLeaving] = useState<{ key: number; text: string } | null>(null);
   const clock = useRef(new DesktopClock());
   const linkRef = useRef<DesktopLink | null>(null);
   const songIdRef = useRef<string | null>(null);
@@ -60,6 +81,17 @@ const DeskLyrics: React.FC = () => {
     if (song.videoId === songIdRef.current) return;
     songIdRef.current = song.videoId;
     setTitle(song.title || '');
+    const fallback = hashPalette(`${song.title}${song.artist}`);
+    setColors(fallback);
+    const cover = song.imageSrc && /^https:\/\//.test(song.imageSrc) ? song.imageSrc : '';
+    const songId = song.videoId;
+    if (cover) {
+      void extractColors(cover, 5).then((cs) => {
+        if (songIdRef.current !== songId || !cs?.length) return;
+        const vivid = cs.filter((c) => /^#/.test(c));
+        if (vivid.length >= 2) setColors([brighten(vivid[0]), brighten(vivid[1])]);
+      }).catch(() => {});
+    }
     setLines([]);
     setLineIdx(-1);
     setSearching(true);
@@ -148,7 +180,9 @@ const DeskLyrics: React.FC = () => {
           const el = wordRefs.current[i];
           if (!el) return;
           const p = w.endTime > w.startTime ? Math.max(0, Math.min(1, (t - w.startTime) / (w.endTime - w.startTime))) : (t >= w.startTime ? 1 : 0);
-          el.style.backgroundImage = `linear-gradient(90deg, ${HI} ${p * 100}%, ${BASE} ${p * 100}%)`;
+          el.style.setProperty('--p', `${(p * 100).toFixed(1)}%`);
+          const state = p >= 1 ? 'done' : p > 0 ? 'on' : 'wait';
+          if (el.dataset.state !== state) el.dataset.state = state;
         });
       }
       frame = requestAnimationFrame(tick);
@@ -157,6 +191,22 @@ const DeskLyrics: React.FC = () => {
     return () => cancelAnimationFrame(frame);
   }, []);
 
+  // When the line changes, let the old one float away.
+  const shownRef = useRef<{ idx: number; text: string }>({ idx: -1, text: '' });
+  useEffect(() => {
+    const old = shownRef.current;
+    const now = lines[lineIdx];
+    if (old.idx !== lineIdx && old.text) {
+      setLeaving({ key: old.idx, text: old.text });
+      const id = window.setTimeout(() => setLeaving((l) => (l && l.key === old.idx ? null : l)), 500);
+      shownRef.current = { idx: lineIdx, text: now?.fullText || '' };
+      return () => window.clearTimeout(id);
+    }
+    shownRef.current = { idx: lineIdx, text: now?.fullText || '' };
+    return undefined;
+  }, [lineIdx, lines]);
+
+  const nextLook = () => setLook((l) => { const n = STYLE_ORDER[(STYLE_ORDER.indexOf(l) + 1) % STYLE_ORDER.length]; store.set('style', n); return n; });
   const changeSize = (d: number) => setSize((s: number) => { const n = Math.max(20, Math.min(64, s + d)); store.set('size', n); return n; });
 
   const line = lines[lineIdx];
@@ -176,15 +226,16 @@ const DeskLyrics: React.FC = () => {
 
   return (
     <div
-      className={`desk${hover && !locked ? ' hover' : ''}`}
+      className={`desk desk-${look}${hover && !locked ? ' hover' : ''}`}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
-      style={{ opacity: visible ? 1 : 0 }}
+      style={{ opacity: visible ? 1 : 0, ['--hi1' as string]: colors[0], ['--hi2' as string]: colors[1] } as React.CSSProperties}
     >
       {!bridge && <div className="desk-msg">这个页面是给“桌面歌词”小程序用的。请在歌词舞台网页上点“桌面歌词”。</div>}
       {hover && !locked && (
         <div className="desk-bar">
           <span className="desk-grip">⠿ 拖这里移动</span>
+          <button type="button" onClick={nextLook} title="换一种样式">样式：{STYLE_NAMES[look]}</button>
           <button type="button" onClick={() => changeSize(-3)} title="字小一点">A−</button>
           <button type="button" onClick={() => changeSize(3)} title="字大一点">A+</button>
           <button type="button" onClick={() => bridge?.lock()} title="锁定后鼠标可以穿过歌词；要解锁，右键右下角的图标">锁定</button>
@@ -193,10 +244,13 @@ const DeskLyrics: React.FC = () => {
       )}
       {showLyrics ? (
         <>
-          <div className="desk-line" style={{ fontSize: size }}>
-            {words.map((w, i) => (
-              <span key={`${lineIdx}-${i}`} ref={(el) => { wordRefs.current[i] = el; }} className="desk-word">{w.text}</span>
-            ))}
+          <div className="desk-stage" style={{ fontSize: size }}>
+            {leaving && <div key={`out-${leaving.key}`} className="desk-line desk-leaving">{leaving.text}</div>}
+            <div key={`in-${lineIdx}`} className="desk-line desk-entering">
+              {words.map((w, i) => (
+                <span key={i} ref={(el) => { wordRefs.current[i] = el; }} className="desk-word" data-state="wait">{w.text}</span>
+              ))}
+            </div>
           </div>
           {next && <div className="desk-next" style={{ fontSize: Math.round(size * 0.62) }}>{next.fullText}</div>}
         </>

@@ -1,5 +1,5 @@
 // 歌词舞台 · 桌面歌词
-// A transparent, always-on-top window showing the lyric bar from the 歌词舞台 website
+// A transparent window (not kept on top: other windows may cover it) showing the lyric bar from the 歌词舞台 website
 // (/desk). The page itself connects to the YouTube Music desktop app and finds the lyrics; this
 // program only provides the window, the tray icon and the lyricstage:// link that the website's
 // "桌面歌词" button opens.
@@ -47,6 +47,7 @@ function setLocked(v) {
 function buildTrayMenu() {
   if (!tray) return;
   tray.setContextMenu(Menu.buildFromTemplate([
+    { label: '把歌词条拿到最前面', click: () => { if (win) { win.showInactive(); win.moveTop(); } } },
     { label: win && win.isVisible() ? '隐藏歌词条' : '显示歌词条', click: () => { if (!win) return; if (win.isVisible()) win.hide(); else win.showInactive(); buildTrayMenu(); } },
     { label: '锁定歌词条（鼠标可以穿过去）', type: 'checkbox', checked: locked, click: (item) => setLocked(item.checked) },
     { label: '歌词条放回屏幕下方中间', click: () => { placeDefault(); } },
@@ -73,12 +74,11 @@ function createWindow() {
   locked = !!s.locked;
   win = new BrowserWindow({
     width: 1100, height: 170, transparent: true, frame: false, resizable: true, minWidth: 400, minHeight: 90,
-    alwaysOnTop: true, skipTaskbar: true, hasShadow: false, backgroundColor: '#00000000', show: false,
+    alwaysOnTop: false, skipTaskbar: true, hasShadow: false, backgroundColor: '#00000000', show: false,
     title: '桌面歌词',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false },
   });
   if (onScreen(s.bounds)) win.setBounds(s.bounds); else placeDefault();
-  win.setAlwaysOnTop(true, 'screen-saver');
   win.setIgnoreMouseEvents(true, { forward: true });
   const save = () => { if (win) saveSettings({ bounds: win.getBounds() }); };
   win.on('moved', save);
@@ -104,14 +104,15 @@ ipcMain.on('click-through', (e, v) => {
 ipcMain.on('lock', (e) => { if (win && e.sender === win.webContents) setLocked(true); });
 ipcMain.on('quit', (e) => { if (win && e.sender === win.webContents) app.quit(); });
 
-app.on('second-instance', () => { if (win) { win.showInactive(); buildTrayMenu(); } });
+app.on('second-instance', () => { if (win) { win.showInactive(); win.moveTop(); buildTrayMenu(); } });
 
 app.whenReady().then(() => {
   createWindow();
   const icon = nativeImage.createFromPath(path.join(__dirname, 'icon.png')).resize({ width: 16, height: 16 });
   tray = new Tray(icon);
   tray.setToolTip('桌面歌词（右键：锁定 / 退出）');
-  tray.on('click', () => { if (win) { win.showInactive(); buildTrayMenu(); } });
+  // Covered by other windows: clicking the tray icon brings the lyric bar to the front.
+  tray.on('click', () => { if (win) { win.showInactive(); win.moveTop(); buildTrayMenu(); } });
   buildTrayMenu();
 });
 
