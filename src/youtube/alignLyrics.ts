@@ -7,7 +7,7 @@
 // are off from them, the word-by-word lyrics are moved onto them.
 import * as OpenCC from 'opencc-js';
 import type { Line } from '../types';
-import { searchLrc, type LrcRecord } from './lyrics';
+import { fakeTiming, searchLrc, type LrcRecord } from './lyrics';
 
 interface RefLine { start: number; text: string }
 
@@ -113,7 +113,7 @@ export const autoShift = async (
     for (const p of tries) {
       const list = await searchLrc(p).catch(() => [] as LrcRecord[]);
       for (const r of list) {
-        if (!r.syncedLyrics || !r.duration || Math.abs(r.duration - dur) > 2) continue;
+        if (!r.syncedLyrics || fakeTiming(r.syncedLyrics) || !r.duration || Math.abs(r.duration - dur) > 2) continue;
         if (n.artist && !sameArtist(r.artistName, n.artist)) continue;
         found.set(r.id, r);
       }

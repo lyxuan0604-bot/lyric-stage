@@ -68,7 +68,23 @@ const sameArtist = (a: string, b: string) => {
   return !!x && !!y && (x.includes(y) || y.includes(x));
 };
 
+// Some lyric files only look timed: every line is the same few seconds apart from 0:00 (made by a
+// tool, not by listening). Their timing has nothing to do with the singing.
+export const fakeTiming = (lrc: string | null | undefined) => {
+  const times = (lrc || '').split(/\r?\n/)
+    .map((l) => l.match(/^\[(\d+):(\d+(?:\.\d+)?)\]\s*\S/))
+    .filter(Boolean)
+    .map((m) => Number(m![1]) * 60 + Number(m![2]));
+  if (times.length < 8 || times[0] > 0.05) return false;
+  // Starts at exactly 0:00 and every line sits on a round 0.2-second mark: typed in, not timed
+  // by ear (real timings land on any hundredth).
+  const first = times.slice(0, 16);
+  const onGrid = first.filter((t) => Math.abs(t * 5 - Math.round(t * 5)) < 0.02).length;
+  return onGrid >= first.length * 0.9;
+};
+
 const pickBest = (list: LrcRecord[], dur: number, strict: boolean, artist = '') => {
+  list = list.filter((r) => !fakeTiming(r.syncedLyrics));
   // A song with the same name by someone else is a different song.
   if (artist) list = list.filter((r) => sameArtist(r.artistName, artist));
   // A lyric file made for a version of a different length is timed for that version.
