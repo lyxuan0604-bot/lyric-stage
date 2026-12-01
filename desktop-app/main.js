@@ -3,12 +3,17 @@
 // (/desk). The page itself connects to the YouTube Music desktop app and finds the lyrics; this
 // program only provides the window, the tray icon and the lyricstage:// link that the website's
 // "桌面歌词" button opens.
-const { app, BrowserWindow, Tray, Menu, screen, ipcMain, nativeImage } = require('electron');
+const { app, BrowserWindow, Tray, Menu, screen, ipcMain, nativeImage, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
 const ORIGIN = 'https://lyric-stage-lyxuan0604-bot.vercel.app';
 const PAGE = `${ORIGIN}/desk`;
+
+// The website only lets its owner in (Vercel protection). This program carries its own key for
+// it, put in bypass.json when the program is built (never in the public source code).
+let BYPASS = '';
+try { BYPASS = String(require('./bypass.json').secret || ''); } catch { /* no key: public site */ }
 
 // The page talks to YouTube Music on this computer (127.0.0.1); allow that from the website.
 app.commandLine.appendSwitch('disable-features', 'BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessSendPreflights,PrivateNetworkAccessRespectPreflightResults,LocalNetworkAccessChecks');
@@ -59,6 +64,11 @@ function placeDefault() {
 }
 
 function createWindow() {
+  if (BYPASS) {
+    session.defaultSession.webRequest.onBeforeSendHeaders({ urls: [`${ORIGIN}/*`] }, (details, cb) => {
+      cb({ requestHeaders: { ...details.requestHeaders, 'x-vercel-protection-bypass': BYPASS } });
+    });
+  }
   const s = readSettings();
   locked = !!s.locked;
   win = new BrowserWindow({

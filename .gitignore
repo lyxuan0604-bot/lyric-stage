@@ -1,3 +1,6 @@
 node_modules
 dist
 .vercel
+
+# key for the desktop program, added only when building it
+desktop-app/bypass.json
