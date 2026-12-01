@@ -77,6 +77,7 @@ const I = {
   library: 'M4 4h2v16H4zm4 0h2v16H8zm5.5.6l1.9-.6 4.6 15.4-1.9.6z',
   lyrics: 'M4 5h16v2H4zm0 4h16v2H4zm0 4h10v2H4zm0 4h7v2H4zm13-4v6.3a2.5 2.5 0 1 1-2-2.4V13z',
   full: 'M4 4h6v2H6v4H4zm10 0h6v6h-2V6h-4zM4 14h2v4h4v2H4zm14 0h2v6h-6v-2h4z',
+  desk: 'M3 4h18v12H3zm2 2v8h14V6zM8 18h8v2H8zm-1-9h7v2H7z',
   video: 'M3 6h13v12H3zm14 4 4-3v10l-4-3z',
   sync: 'M11 2h2v3h-2zM4.2 5.6l1.4-1.4 2.1 2.1-1.4 1.4zM16.3 6.3l2.1-2.1 1.4 1.4-2.1 2.1zM12 8a6 6 0 1 1 0 12 6 6 0 0 1 0-12zm-1 2v4.6l3.6 2.1 1-1.7-2.6-1.5V10z',
 };
@@ -945,6 +946,13 @@ const YouTubeStageApp: React.FC = () => {
   const closePanel = useCallback(() => setPanel('none'), []);
   const openConnect = useCallback(() => setPanel('connect'), []);
 
+  // ---------- 桌面歌词: start the desktop lyrics program (it registers lyricstage://) ----------
+  const openDeskLyrics = useCallback(() => {
+    window.location.href = 'lyricstage://open';
+    setMsg('正在打开桌面歌词：浏览器问“要打开桌面歌词吗”时点“打开”。如果没有任何反应，说明还没装：先双击一次压缩包里的“桌面歌词.exe”。');
+    window.setTimeout(() => setMsg((m) => (m.startsWith('正在打开桌面歌词') ? '' : m)), 9000);
+  }, []);
+
   // ---------- keyboard, fullscreen, auto-hide controls ----------
   const toggleFullscreen = useCallback(() => {
     try {
@@ -1154,9 +1162,6 @@ const YouTubeStageApp: React.FC = () => {
               <p>连上以后：用你自己的账号放歌（会员不受广告影响），搜歌没有次数限制，网页播放器放不了的歌也能放。</p>
             </>
           )}
-          <h3>做成桌面壁纸（Wallpaper Engine）</h3>
-          <p>下载壁纸包，解压后把整个文件夹放进 Wallpaper Engine 的 projects\myprojects 文件夹，然后在 Wallpaper Engine 里选“歌词舞台”。它会自动连上电脑版 YouTube Music，并跟着真实的音乐律动。</p>
-          <div className="ls-row"><a className="ls-chip" href="/lyric-stage-wallpaper.zip" download>下载壁纸包</a></div>
           <h3>贴链接播放（网页播放器）</h3>
           <form className="ls-row" onSubmit={submitLink}>
             <input
@@ -1325,6 +1330,7 @@ const YouTubeStageApp: React.FC = () => {
 {source === 'web' && (
             <button type="button" className="ls-tool" onClick={() => { const v = !videoSmall; setVideoSmall(v); store.set('videoSmall', v); }}><Icon d={I.video} /><span>{videoSmall ? '大视频' : '小视频'}</span></button>
             )}
+            <button type="button" className="ls-tool" onClick={openDeskLyrics}><Icon d={I.desk} /><span>桌面歌词</span></button>
             <button type="button" className="ls-tool" onClick={toggleFullscreen}><Icon d={I.full} /><span>全屏</span></button>
           </nav>
         </div>

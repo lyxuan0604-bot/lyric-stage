@@ -1,0 +1,9 @@
+{
+  "name": "lyric-stage-desk",
+  "productName": "LyricStageDesk",
+  "version": "1.0.0",
+  "description": "歌词舞台 · 桌面歌词：在桌面最上层显示跟着 YouTube Music 走的歌词条",
+  "main": "main.js",
+  "license": "AGPL-3.0",
+  "private": true
+}

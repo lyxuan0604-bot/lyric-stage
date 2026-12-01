@@ -1,0 +1,29 @@
+/* 桌面歌词 (inside the transparent desktop window) */
+html, body, #root { background: transparent !important; margin: 0; height: 100%; overflow: hidden; }
+.desk {
+  height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  padding: 8px 18px; box-sizing: border-box; border-radius: 16px; transition: opacity .4s ease, background .2s ease;
+  font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif; user-select: none;
+}
+.desk.hover { background: rgba(12, 12, 18, .45); -webkit-app-region: drag; }
+.desk-bar { position: absolute; top: 6px; right: 10px; display: flex; gap: 6px; align-items: center; -webkit-app-region: no-drag; }
+.desk-grip { color: rgba(255, 255, 255, .7); font-size: 12px; margin-right: 6px; -webkit-app-region: drag; }
+.desk-bar button {
+  border: 0; border-radius: 8px; padding: 4px 9px; font-size: 13px; cursor: pointer;
+  background: rgba(255, 255, 255, .16); color: #fff;
+}
+.desk-bar button:hover { background: rgba(255, 255, 255, .3); }
+.desk-line {
+  font-weight: 800; letter-spacing: .02em; text-align: center; white-space: nowrap; overflow: hidden; max-width: 100%;
+  filter: drop-shadow(0 0 2px rgba(0, 0, 0, .95)) drop-shadow(0 2px 6px rgba(0, 0, 0, .6));
+}
+.desk-word {
+  white-space: pre;
+  color: transparent; -webkit-background-clip: text; background-clip: text;
+  background-image: linear-gradient(90deg, #ffe08a 0%, rgba(255, 255, 255, .92) 0%);
+}
+.desk-next {
+  color: rgba(255, 255, 255, .7); font-weight: 600; text-align: center; white-space: nowrap; overflow: hidden; max-width: 100%;
+  filter: drop-shadow(0 0 2px rgba(0, 0, 0, .9));
+}
+.desk-msg { color: rgba(255, 255, 255, .85); font-size: 15px; text-align: center; filter: drop-shadow(0 0 2px rgba(0, 0, 0, .9)); }
