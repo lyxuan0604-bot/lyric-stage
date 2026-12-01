@@ -848,7 +848,28 @@ const YouTubeStageApp: React.FC = () => {
       liveAudioRef.current = { bins, at: performance.now() };
     };
     window.addEventListener('message', onMessage);
-    return () => window.removeEventListener('message', onMessage);
+    // Opened by Wallpaper Engine directly (not inside the wrapper page): take its sound levels
+    // and the "歌词延后" setting straight from it.
+    const w = window as any;
+    w.wallpaperPropertyListener = {
+      applyUserProperties: (props: any) => {
+        const v = Number(props?.lyricdelay?.value);
+        if (props?.lyricdelay && Number.isFinite(v)) changeDelay(v / 1000);
+      },
+    };
+    let hooked = false;
+    const hook = () => {
+      if (hooked || typeof w.wallpaperRegisterAudioListener !== 'function') return;
+      hooked = true;
+      w.wallpaperRegisterAudioListener((levels: ArrayLike<number>) => {
+        const bins = Array.prototype.slice.call(levels, 0, 128).map((v: number) => (Number.isFinite(v) ? Math.max(0, Math.min(2, v)) : 0));
+        if (bins.length >= 128) liveAudioRef.current = { bins, at: performance.now() };
+      });
+    };
+    hook();
+    const retry = window.setInterval(hook, 1000);
+    const stop = window.setTimeout(() => window.clearInterval(retry), 15000);
+    return () => { window.removeEventListener('message', onMessage); window.clearInterval(retry); window.clearTimeout(stop); };
   }, [changeDelay]);
 
   const prevSong = useCallback(() => {
