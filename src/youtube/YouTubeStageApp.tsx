@@ -146,6 +146,9 @@ const YouTubeStageApp: React.FC = () => {
 
   // ---------- look ----------
   const [mode, setMode] = useState<VisualizerMode>(() => {
+    // Wallpaper Engine's built-in browser is weaker than Chrome and crashes on the heavier styles:
+    // as a wallpaper, always the light classic style.
+    if (WALLPAPER) return 'classic' as VisualizerMode;
     const saved = store.get<string>('foliaMode', DEFAULT_VISUALIZER_MODE);
     return hasVisualizerMode(saved) ? saved : DEFAULT_VISUALIZER_MODE;
   });
@@ -532,7 +535,7 @@ const YouTubeStageApp: React.FC = () => {
       switchTimerRef.current = window.setTimeout(() => setSwitching(false), 220);
     }, 200);
   };
-  useEffect(() => { prefetchLyricStyles(); }, []);
+  useEffect(() => { if (!WALLPAPER) prefetchLyricStyles(); }, []);
 
   const onLyricLineSeek = useCallback((lyricTimeSec: number) => {
     if (sourceRef.current === 'desktop') { void linkRef.current?.seekTo(lyricTimeSec + offsetRef.current + delayRef.current).catch(() => {}); return; }
@@ -1028,7 +1031,7 @@ const YouTubeStageApp: React.FC = () => {
           showText={true}
           seed={videoId || 'lyric-stage'}
           paused={!playing}
-          staticMode={appearance.staticMode}
+          staticMode={WALLPAPER || appearance.staticMode}
           visualizerOpacity={appearance.visualizerOpacity}
           background={appearance.background}
           lyricsFontScale={(appearance.lyricsFontScale ?? 1) * (flair === 'wild' ? 0.82 : 1)}
