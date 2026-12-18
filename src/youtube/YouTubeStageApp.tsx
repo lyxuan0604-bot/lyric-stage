@@ -524,7 +524,7 @@ const YouTubeStageApp: React.FC = () => {
   const [switching, setSwitching] = useState(false);
   const switchTimerRef = useRef(0);
   const changeDelay = useCallback((v: number) => {
-    const n = Math.round(Math.max(-0.5, Math.min(1, v)) * 100) / 100;
+    const n = Math.round(Math.max(-3, Math.min(3, v)) * 100) / 100;
     setAudioDelay(n);
     store.set('audioDelay', n);
   }, []);
@@ -1250,6 +1250,14 @@ const YouTubeStageApp: React.FC = () => {
           <div className="ls-sync-row">
             <button type="button" className="ls-sync-tap" onClick={(e) => { syncTap(); e.currentTarget.blur(); }}>现在</button>
             <button type="button" className="ls-chip" onClick={() => { syncTapsRef.current = []; saveOffset(0); setSyncNote('已恢复为 0（这首歌不做调整）'); }}>恢复</button>
+            <button type="button" className="ls-chip" onClick={() => {
+              // This song's correction becomes the correction for every song.
+              const total = Math.round((delayRef.current + offsetRef.current) * 100) / 100;
+              changeDelay(total);
+              syncTapsRef.current = [];
+              saveOffset(0);
+              setSyncNote(`已用到所有歌：整体校准 ${total > 0 ? '+' : ''}${total.toFixed(2)} 秒`);
+            }}>用到所有歌</button>
             <button type="button" className="ls-chip" onClick={endSync}>完成</button>
           </div>
         </div>
@@ -1282,13 +1290,13 @@ const YouTubeStageApp: React.FC = () => {
             <button type="button" className="ls-chip" onClick={() => { syncTapsRef.current = []; saveOffset(0); }}>恢复为 0</button>
           </div>
           <p>“+”让歌词晚一点出现，“−”早一点。只对这首歌生效，会记住。</p>
-          <h3>耳机延迟（所有歌）</h3>
+          <h3>整体校准（所有歌）</h3>
           <div className="ls-delay">
             <input
               id="ls-delay"
               type="range"
-              min={-0.5}
-              max={1}
+              min={-3}
+              max={3}
               step={0.02}
               value={audioDelay}
               onChange={(e) => changeDelay(Number(e.target.value))}
@@ -1302,7 +1310,7 @@ const YouTubeStageApp: React.FC = () => {
             <button type="button" className="ls-chip" onClick={() => changeDelay(audioDelay - 0.02)}>−0.02</button>
             <button type="button" className="ls-chip" onClick={() => changeDelay(audioDelay + 0.02)}>+0.02</button>
           </div>
-          <p>戴蓝牙耳机时，声音会比画面晚一点，歌词就像在“抢拍”。往右拉，直到字和歌声对齐。</p>
+          <p>几乎每首歌都早一点或晚一点时，在这里调一次，所有歌都生效（比如戴蓝牙耳机时声音会晚一点，歌词像在“抢拍”，往右拉）。也可以在“对时”里点“用到所有歌”。往右是歌词变晚，往左是变早。</p>
           <h3>手动找歌词</h3>
           <p>改一下歌名或歌手再搜。点一个结果就会用它，下次放这首歌会记住。</p>
           <form className="ls-row" onSubmit={(e) => void runFinder(e)}>

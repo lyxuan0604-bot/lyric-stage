@@ -66,6 +66,11 @@ const DeskLyrics: React.FC = () => {
   const [hover, setHover] = useState(false);
   const [locked, setLocked] = useState(false);
   const [size, setSize] = useState(() => store.get('size', 34));
+  // 整体校准: how many seconds later (+) or earlier (−) the lyrics show, for every song.
+  const [shift, setShift] = useState<number>(() => store.get('shift', 0));
+  const shiftRef = useRef(0);
+  shiftRef.current = shift;
+  const changeShift = (d: number) => setShift((v) => { const n = Math.round(Math.max(-3, Math.min(3, v + d)) * 10) / 10; store.set('shift', n); return n; });
   const [look, setLook] = useState<DeskStyle>(() => store.get<DeskStyle>('style', 'neon'));
   const [colors, setColors] = useState<[string, string]>(PALETTES[0]);
   // The line that just finished, floating away while the new one comes in.
@@ -141,7 +146,7 @@ const DeskLyrics: React.FC = () => {
   useEffect(() => {
     let frame = 0;
     const tick = () => {
-      const t = clock.current.now(performance.now());
+      const t = clock.current.now(performance.now()) - shiftRef.current;
       const ls = linesRef.current;
       const idx = lineIndexAt(ls, t);
       setLineIdx((old) => (old === idx ? old : idx));
@@ -205,6 +210,9 @@ const DeskLyrics: React.FC = () => {
         <div className="desk-bar">
           <span className="desk-grip">⠿ 拖这里移动</span>
           <button type="button" onClick={nextLook} title="换一种样式">样式：{STYLE_NAMES[look]}</button>
+          <button type="button" onClick={() => changeShift(-0.1)} title="所有歌的歌词都提早 0.1 秒">早</button>
+          <span className="desk-shift" title="整体校准：所有歌的歌词提早（−）或推迟（+）多少秒">{shift > 0 ? '+' : ''}{shift.toFixed(1)}秒</span>
+          <button type="button" onClick={() => changeShift(0.1)} title="所有歌的歌词都推迟 0.1 秒">晚</button>
           <button type="button" onClick={() => changeSize(-3)} title="字小一点">A−</button>
           <button type="button" onClick={() => changeSize(3)} title="字大一点">A+</button>
           <button type="button" onClick={() => bridge?.lock()} title="锁定后鼠标可以穿过歌词；要解锁，右键右下角的图标">锁定</button>

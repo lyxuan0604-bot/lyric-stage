@@ -53,3 +53,5 @@ html, body, #root { background: transparent !important; margin: 0; height: 100%;
   filter: drop-shadow(0 0 2px rgba(0, 0, 0, .9));
 }
 .desk-msg { color: rgba(255, 255, 255, .85); font-size: 15px; text-align: center; filter: drop-shadow(0 0 2px rgba(0, 0, 0, .9)); }
+
+.desk-shift { color: rgba(255, 255, 255, .85); font-size: 12px; min-width: 42px; text-align: center; }
