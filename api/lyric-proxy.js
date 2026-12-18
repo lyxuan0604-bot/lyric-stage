@@ -46,12 +46,12 @@ export default async function handler(req, res) {
       body,
       signal: AbortSignal.timeout(8000),
     });
-    const body = Buffer.from(await upstream.arrayBuffer());
+    const answer = Buffer.from(await upstream.arrayBuffer());
     res.status(upstream.status);
     res.setHeader('Content-Type', upstream.headers.get('content-type') || 'application/json');
     // Lyrics do not change: let Vercel's cache answer repeats for a day (POSTs are not cached).
     res.setHeader('Cache-Control', isPost ? 'no-store' : 'public, max-age=3600, s-maxage=86400');
-    res.send(body);
+    res.send(answer);
   } catch {
     res.status(502).end();
   }
