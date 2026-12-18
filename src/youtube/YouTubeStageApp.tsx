@@ -704,7 +704,8 @@ const YouTubeStageApp: React.FC = () => {
     setTitle(song.title || '');
     setAuthor(song.artist || '');
     document.title = song.title ? `${song.title} · 歌词舞台` : '歌词舞台';
-    remember({ id: song.videoId, title: song.title || '', author: song.artist || '' });
+    // (Songs read from Windows have no YouTube id: nothing to list among recent songs.)
+    if (!song.videoId.startsWith('win:')) remember({ id: song.videoId, title: song.title || '', author: song.artist || '' });
     // The app gives the song name and the singer separately. Passed as a "Topic" channel, the
     // lyric search keeps the title whole (no "artist - title" splitting) and the singer as is.
     void loadLyricsFor(song.videoId, song.title || '', song.artist ? `${song.artist} - Topic` : '', song.songDuration || 0);
@@ -738,7 +739,7 @@ const YouTubeStageApp: React.FC = () => {
     const kind = err instanceof DesktopError ? err.kind : 'failed';
     setDesktopStatus('error');
     setDesktopNote(
-      kind === 'offline' ? '连不上电脑版 YouTube Music。请确认它开着，并且“API Server”插件已经打开；浏览器问“是否允许访问本地网络设备”时要点允许'
+      kind === 'offline' ? '连不上电脑版 YouTube Music 的 API Server 插件。最简单的办法：打开“桌面歌词”程序再点“连接”，就不需要这个插件。或者确认插件已经打开；浏览器问“是否允许访问本地网络设备”时要点允许'
         : kind === 'denied' ? '你在电脑版里点了“拒绝”。再点一次“连接”，弹窗里选“允许”'
           : kind === 'unauthorized' ? '电脑版不认这次的连接了，请再点一次“连接”'
             : '连接出错了，再试一次',
@@ -759,7 +760,29 @@ const YouTubeStageApp: React.FC = () => {
     }, 50);
   }, [onNewVideo]);
 
+  // Windows 模式: no API Server needed. The 桌面歌词 program reads the song, its position and
+  // play/pause from Windows' media controls (as Melos does) and this page shows its lyrics. Songs
+  // cannot be picked or skipped from here in this mode: YouTube Music itself does that.
+  const winModeRef = useRef(false);
+  const startWindowsMode = useCallback(async () => {
+    const smp = await readPrecise();
+    if (!smp) return false;
+    linkRef.current?.close();
+    linkRef.current = null;
+    playerRef.current?.pauseVideo?.();
+    winModeRef.current = true;
+    sourceRef.current = 'desktop';
+    setSource('desktop');
+    videoIdRef.current = null;
+    store.set('desktopOn', true);
+    setDesktopStatus('on');
+    setDesktopNote('通过“桌面歌词”程序从 Windows 读取（不需要 API Server 插件）。这种方式下只看歌词，切歌、暂停请在 YouTube Music 里操作。');
+    setMsg('');
+    return true;
+  }, []);
+
   const connectDesktop = useCallback(async (silent = false) => {
+    winModeRef.current = false;
     linkRef.current?.close();
     const link = new DesktopLink(desktopPort);
     linkRef.current = link;
@@ -791,10 +814,12 @@ const YouTubeStageApp: React.FC = () => {
       });
       void link.queue().then(setDesktopQueue).catch(() => {});
     } catch (err) {
+      // The API Server is not there: read from Windows instead, if the 桌面歌词 program runs.
+      if (await startWindowsMode()) return;
       if (silent) { setDesktopStatus('off'); return; }
       desktopFailed(err);
     }
-  }, [desktopPort, onDesktopEvent, desktopFailed]);
+  }, [desktopPort, onDesktopEvent, desktopFailed, startWindowsMode]);
 
   // Reconnect on load if it was connected last time (no prompt: only with a saved permission).
   useEffect(() => {
@@ -849,7 +874,12 @@ const YouTubeStageApp: React.FC = () => {
       if (busy) return;
       busy = true;
       void readPrecise().then((smp) => {
-        const ok = !!smp && sameSong(smp.title, titleRef.current);
+        if (smp && winModeRef.current && smp.title) {
+          let h = 0;
+          for (const ch of `${smp.title}\n${smp.artist}`) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+          onDesktopSong({ videoId: `win:${h.toString(36)}`, title: smp.title, artist: smp.artist, songDuration: Math.round(smp.duration), imageSrc: null } as unknown as DesktopSong);
+        }
+        const ok = !!smp && (winModeRef.current || sameSong(smp.title, titleRef.current));
         const problem = smp && !ok ? `时间助手读到的歌是《${smp.title}》，和电脑版说的《${titleRef.current}》对不上（Windows 里可能还有别的播放器在放）` : preciseProblem;
         if (problem !== lastProblem) { lastProblem = problem; if (problem) diag(`精准对时没开：${problem}`); }
         if (smp && ok) {
@@ -861,11 +891,12 @@ const YouTubeStageApp: React.FC = () => {
           if (!wasOn) { wasOn = true; setPrecise(true); diag('精准对时：已连上桌面歌词程序'); }
         } else if (++misses >= 4 && wasOn) {
           wasOn = false; setPrecise(false); diag('精准对时：断开了，改回普通对时');
+          if (winModeRef.current) { setDesktopStatus('error'); setDesktopNote('“桌面歌词”程序关掉了，读不到 Windows 里的歌。打开它后点“连接”。'); }
         }
       }).finally(() => { busy = false; });
     }, 500);
     return () => window.clearInterval(id);
-  }, [source, diag]);
+  }, [source, diag, onDesktopSong]);
 
   // As a wallpaper there is nobody to press "连接": keep trying while the app is closed.
   useEffect(() => {
