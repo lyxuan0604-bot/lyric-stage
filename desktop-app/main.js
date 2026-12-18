@@ -78,7 +78,10 @@ function createWindow() {
     width: 1100, height: 170, transparent: true, frame: false, resizable: true, minWidth: 400, minHeight: 90,
     alwaysOnTop: false, skipTaskbar: true, hasShadow: false, backgroundColor: '#00000000', show: false,
     title: '桌面歌词',
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false },
+    // webSecurity off: the page (only ever the 歌词舞台 site, see will-navigate below) must reach
+    // YouTube Music and the time helper on this computer (127.0.0.1), which the browser's
+    // cross-site and local-network rules otherwise block inside this window.
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false, webSecurity: false, allowRunningInsecureContent: true },
   });
   if (onScreen(s.bounds)) win.setBounds(s.bounds); else placeDefault();
   win.setIgnoreMouseEvents(true, { forward: true });

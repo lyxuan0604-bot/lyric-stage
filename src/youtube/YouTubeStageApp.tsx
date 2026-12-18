@@ -21,7 +21,7 @@ import { FLAIR_LABEL, analyseSong, intensityFor, type Flair } from './songMood';
 import FxOverlay from './FxOverlay';
 import { prefetchLyricStyles } from './prefetchModes';
 import { DesktopClock } from './desktopClock';
-import { readPrecise, sameSong } from './preciseTime';
+import { preciseProblem, readPrecise, sameSong } from './preciseTime';
 import { findWordLyrics } from './wordLyrics';
 import { findKugouWordLyrics } from './kugouLyrics';
 import { findOriginalName } from './originalName';
@@ -844,11 +844,14 @@ const YouTubeStageApp: React.FC = () => {
     let busy = false;
     let misses = 0;
     let wasOn = false;
+    let lastProblem = '';
     const id = window.setInterval(() => {
       if (busy) return;
       busy = true;
       void readPrecise().then((smp) => {
         const ok = !!smp && sameSong(smp.title, titleRef.current);
+        const problem = smp && !ok ? `时间助手读到的歌是《${smp.title}》，和电脑版说的《${titleRef.current}》对不上（Windows 里可能还有别的播放器在放）` : preciseProblem;
+        if (problem !== lastProblem) { lastProblem = problem; if (problem) diag(`精准对时没开：${problem}`); }
         if (smp && ok) {
           misses = 0;
           const c = desktopClockRef.current;

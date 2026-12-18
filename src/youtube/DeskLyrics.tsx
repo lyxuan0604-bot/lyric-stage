@@ -50,6 +50,8 @@ const lineIndexAt = (lines: Line[], t: number) => {
 
 const DeskLyrics: React.FC = () => {
   const [status, setStatus] = useState<'connecting' | 'approve' | 'on' | 'offline' | 'denied'>('connecting');
+  const [why, setWhy] = useState('');
+  const tries = useRef(0);
   const [title, setTitle] = useState('');
   const [lines, setLines] = useState<Line[]>([]);
   const [searching, setSearching] = useState(false);
@@ -126,9 +128,16 @@ const DeskLyrics: React.FC = () => {
       }
       if (!link.hasToken) { setStatus('approve'); await link.authorize(); }
       setStatus('on');
-      link.listen(onEvent, () => { if (linkRef.current === link) setStatus('offline'); });
+      setWhy('');
+      tries.current = 0;
+      link.listen(onEvent, () => { if (linkRef.current === link) { setWhy('连接断了'); setStatus('offline'); } });
     } catch (err) {
-      setStatus(err instanceof DesktopError && err.kind === 'denied' ? 'denied' : 'offline');
+      tries.current += 1;
+      const kind = err instanceof DesktopError ? err.kind : 'failed';
+      setWhy(kind === 'offline' ? `连不上本机的 YouTube Music（第 ${tries.current} 次尝试）`
+        : kind === 'unauthorized' ? 'YouTube Music 不认这次连接'
+          : `出错了：${String((err as Error)?.message || err).slice(0, 60)}`);
+      setStatus(kind === 'denied' ? 'denied' : 'offline');
     }
   }, [onEvent]);
 
@@ -238,7 +247,7 @@ const DeskLyrics: React.FC = () => {
 
   const message = status === 'approve' ? '请切到 YouTube Music，在弹出的窗口里点“允许”'
     : status === 'denied' ? '你在 YouTube Music 里点了“拒绝”。关掉桌面歌词再打开，然后点“允许”'
-      : status !== 'on' ? '等待 YouTube Music…（打开它，并开启 API Server 插件）'
+      : status !== 'on' ? `等待 YouTube Music…（打开它，并开启 API Server 插件）${why ? `　· ${why}` : ''}`
         : searching ? `正在找《${title}》的歌词…`
           : !lines.length && title ? `《${title}》没有找到歌词` : '';
   const showLyrics = status === 'on' && playing && sung(line);
