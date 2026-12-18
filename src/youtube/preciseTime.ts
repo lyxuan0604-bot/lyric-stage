@@ -11,6 +11,8 @@ export interface PreciseSample {
   at: number; // performance.now() when it was true
   playing: boolean;
   title: string;
+  artist: string;
+  duration: number; // seconds, 0 when Windows does not know yet
 }
 
 const toSimplified = OpenCC.Converter({ from: 't', to: 'cn' });
@@ -34,7 +36,7 @@ export const readPrecise = async (): Promise<PreciseSample | null> => {
     if (!r.ok) { preciseProblem = `时间助手回答了，但拒绝了这个网页（${r.status}）`; return null; }
     d = await r.json();
   } catch {
-    preciseProblem = '找不到时间助手：桌面歌词程序没开，或者浏览器不让网页连它（地址栏左边的锁/设置图标里看“本地网络访问”是否允许）';
+    preciseProblem = '找不到时间助手：桌面歌词程序没开，或者浏览器不让网页连它（地址栏左边的图标里看“本地网络访问”是否允许）';
     return null;
   }
   const got = performance.now();
@@ -51,5 +53,6 @@ export const readPrecise = async (): Promise<PreciseSample | null> => {
   // The helper works the position out as it answers (`age` brings its reading up to then), and
   // the answer arrives a moment later: take it as true when it arrived.
   void asked;
-  return { position: d.pos - (d.start || 0) + since, at: got, playing, title: String(d.title || '') };
+  const duration = typeof d.end === 'number' ? Math.max(0, d.end - (d.start || 0)) : 0;
+  return { position: d.pos - (d.start || 0) + since, at: got, playing, title: String(d.title || ''), artist: String(d.artist || ''), duration };
 };

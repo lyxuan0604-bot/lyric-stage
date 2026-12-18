@@ -6,4 +6,5 @@ contextBridge.exposeInMainWorld('lyricDesk', {
   quit: () => ipcRenderer.send('quit'),
   lock: () => ipcRenderer.send('lock', true),
   onLocked: (cb) => ipcRenderer.on('locked', (_e, v) => cb(!!v)),
+  localFetch: (req) => ipcRenderer.invoke('local-fetch', req),
 });

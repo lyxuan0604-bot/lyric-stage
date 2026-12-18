@@ -4,19 +4,35 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { Line } from '../types';
 import { DesktopClock } from './desktopClock';
-import { DESKTOP_DEFAULT_PORT, DesktopError, DesktopLink, type DesktopEvent, type DesktopSong } from './desktop';
 import { findSongLyrics } from './lyricSearch';
-import { readPrecise, sameSong } from './preciseTime';
-import { extractColors } from '../utils/colorExtractor';
+import { preciseProblem, readPrecise } from './preciseTime';
 import './desk.css';
 
 interface Bridge {
+  localFetch?: (req: { url: string; method?: string; headers?: Record<string, string>; body?: string }) => Promise<{ status?: number; text?: string; error?: string }>;
   setClickThrough: (v: boolean) => void;
   quit: () => void;
   lock: () => void;
   onLocked: (cb: (v: boolean) => void) => void;
 }
 const bridge = (window as unknown as { lyricDesk?: Bridge }).lyricDesk;
+
+// Inside the desktop program, requests to programs on this computer go through the program
+// itself (no browser rule can block them there).
+if (bridge?.localFetch) {
+  const viaProgram = bridge.localFetch;
+  const browserFetch = window.fetch.bind(window);
+  window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (!/^http:\/\/127\.0\.0\.1:/.test(url)) return browserFetch(input, init);
+    const headers: Record<string, string> = {};
+    new Headers(init?.headers).forEach((v, k) => { headers[k] = v; });
+    const res = await viaProgram({ url, method: init?.method || 'GET', headers, body: typeof init?.body === 'string' ? init.body : undefined });
+    if (res.error) throw new TypeError(res.error);
+    const status = res.status || 200;
+    return new Response(status === 204 || status === 304 ? null : (res.text ?? ''), { status });
+  };
+}
 
 const store = {
   get<T>(k: string, d: T): T { try { const v = localStorage.getItem(`desk:${k}`); return v == null ? d : JSON.parse(v); } catch { return d; } },
@@ -32,15 +48,6 @@ const PALETTES: [string, string][] = [
   ['#ff9a8b', '#ff6a88'], ['#c58bff', '#62e0ff'], ['#ffe08a', '#ff8a3d'],
 ];
 const hashPalette = (s: string) => PALETTES[[...s].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % PALETTES.length];
-// Lighten a cover colour so it reads well as glowing text.
-const brighten = (hex: string) => {
-  const m = hex.match(/^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i);
-  if (!m) return hex;
-  const c = [m[1], m[2], m[3]].map((x) => parseInt(x, 16));
-  const lum = (0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]) / 255;
-  const k = lum < 0.6 ? 0.6 - lum : 0;
-  return `rgb(${c.map((v) => Math.round(v + (255 - v) * k)).join(',')})`;
-};
 
 const lineIndexAt = (lines: Line[], t: number) => {
   let idx = -1;
@@ -49,9 +56,8 @@ const lineIndexAt = (lines: Line[], t: number) => {
 };
 
 const DeskLyrics: React.FC = () => {
-  const [status, setStatus] = useState<'connecting' | 'approve' | 'on' | 'offline' | 'denied'>('connecting');
+  const [status, setStatus] = useState<'connecting' | 'on' | 'offline'>('connecting');
   const [why, setWhy] = useState('');
-  const tries = useRef(0);
   const [title, setTitle] = useState('');
   const [lines, setLines] = useState<Line[]>([]);
   const [searching, setSearching] = useState(false);
@@ -65,8 +71,6 @@ const DeskLyrics: React.FC = () => {
   // The line that just finished, floating away while the new one comes in.
   const [leaving, setLeaving] = useState<{ key: number; text: string } | null>(null);
   const clock = useRef(new DesktopClock());
-  const linkRef = useRef<DesktopLink | null>(null);
-  const songIdRef = useRef<string | null>(null);
   const linesRef = useRef<Line[]>([]);
   linesRef.current = lines;
   const wordRefs = useRef<(HTMLSpanElement | null)[]>([]);
@@ -78,122 +82,60 @@ const DeskLyrics: React.FC = () => {
   // Mouse over the bar: catch clicks (to drag it or use the buttons); otherwise let them through.
   useEffect(() => { bridge?.setClickThrough(!hover || locked); }, [hover, locked]);
 
-  const onSong = useCallback((song: DesktopSong) => {
-    if (!song?.videoId) return;
-    clock.current.duration = song.songDuration || 0;
-    if (song.videoId === songIdRef.current) return;
-    songIdRef.current = song.videoId;
-    setTitle(song.title || '');
-    const fallback = hashPalette(`${song.title}${song.artist}`);
-    setColors(fallback);
-    const cover = song.imageSrc && /^https:\/\//.test(song.imageSrc) ? song.imageSrc : '';
-    const songId = song.videoId;
-    if (cover) {
-      void extractColors(cover, 5).then((cs) => {
-        if (songIdRef.current !== songId || !cs?.length) return;
-        const vivid = cs.filter((c) => /^#/.test(c));
-        if (vivid.length >= 2) setColors([brighten(vivid[0]), brighten(vivid[1])]);
-      }).catch(() => {});
-    }
+  // Everything comes from Windows' media controls, read by this program (the way Melos does it):
+  // the song's name and singer, where it is (to the millisecond) and whether it plays. No
+  // connection to YouTube Music's API Server is needed.
+  const songKeyRef = useRef('');
+  const onSong = useCallback((songTitle: string, artist: string, duration: number) => {
+    const key = `${songTitle}\n${artist}`;
+    if (key === songKeyRef.current) return;
+    songKeyRef.current = key;
+    clock.current.duration = duration;
+    setTitle(songTitle);
+    setColors(hashPalette(`${songTitle}${artist}`));
     setLines([]);
     setLineIdx(-1);
     setSearching(true);
     const token = ++tokenRef.current;
-    void findSongLyrics(song.title || '', song.artist || '', song.songDuration || 0).then((found) => {
+    void findSongLyrics(songTitle, artist, duration).then((found) => {
       if (token !== tokenRef.current) return;
       setLines(found.lines);
       setSearching(false);
     });
   }, []);
 
-  const stateAt = useRef(0);
-  const onEvent = useCallback((e: DesktopEvent) => {
-    const c = clock.current;
-    const now = performance.now();
-    if (e.song) onSong(e.song);
-    if (typeof e.isPlaying === 'boolean') { stateAt.current = now; if (e.isPlaying !== c.playing) { c.setPlaying(e.isPlaying, now); setPlaying(e.isPlaying); } }
-    if (typeof e.position === 'number') {
-      if (e.type === 'VIDEO_CHANGED') c.set(e.position, now);
-      else c.report(e.position, now, e.type === 'POSITION_CHANGED');
-    }
-  }, [onSong]);
-
-  const connect = useCallback(async () => {
-    linkRef.current?.close();
-    const link = new DesktopLink(DESKTOP_DEFAULT_PORT);
-    linkRef.current = link;
-    try {
-      if (link.hasToken) {
-        try { await link.check(); } catch (err) { if (!(err instanceof DesktopError && err.kind === 'unauthorized')) throw err; }
-      }
-      if (!link.hasToken) { setStatus('approve'); await link.authorize(); }
-      setStatus('on');
-      setWhy('');
-      tries.current = 0;
-      link.listen(onEvent, () => { if (linkRef.current === link) { setWhy('连接断了'); setStatus('offline'); } });
-    } catch (err) {
-      tries.current += 1;
-      const kind = err instanceof DesktopError ? err.kind : 'failed';
-      setWhy(kind === 'offline' ? `连不上本机的 YouTube Music（第 ${tries.current} 次尝试）`
-        : kind === 'unauthorized' ? 'YouTube Music 不认这次连接'
-          : `出错了：${String((err as Error)?.message || err).slice(0, 60)}`);
-      setStatus(kind === 'denied' ? 'denied' : 'offline');
-    }
-  }, [onEvent]);
-
-  useEffect(() => { void connect(); }, [connect]);
-  // Not connected: try again every 5 seconds (YouTube Music may simply not be open yet).
   useEffect(() => {
-    if (status !== 'offline') return undefined;
-    const id = window.setTimeout(() => { void connect(); }, 5000);
-    return () => window.clearTimeout(id);
-  }, [status, connect]);
-
-  // Read the app's state every 3 seconds as well (its messages are not always sent).
-  useEffect(() => {
-    if (status !== 'on') return undefined;
     let busy = false;
-    let last: number | null = null;
-    const id = window.setInterval(() => {
-      const link = linkRef.current;
-      if (!link || busy) return;
-      busy = true;
-      const asked = performance.now();
-      link.song().then((song) => {
-        if (!song) return;
-        const c = clock.current;
-        const fresh = asked > stateAt.current + 300;
-        if (typeof song.elapsedSeconds === 'number') {
-          const moved = last !== null && song.elapsedSeconds !== last;
-          last = song.elapsedSeconds;
-          if ((moved || !c.playing) && fresh && performance.now() - asked < 600) c.report(song.elapsedSeconds, asked, false);
-        }
-        const isPlaying = !song.isPaused;
-        if (fresh && isPlaying !== c.playing) { c.setPlaying(isPlaying, asked); setPlaying(isPlaying); }
-        onSong(song);
-      }).catch(() => {}).finally(() => { busy = false; });
-    }, 3000);
-    return () => window.clearInterval(id);
-  }, [status, onSong]);
-
-  // 精准对时 from this same program's time helper (Windows' media controls, to the millisecond).
-  const titleRef = useRef('');
-  titleRef.current = title;
-  useEffect(() => {
-    if (status !== 'on') return undefined;
-    let busy = false;
+    let misses = 0;
+    // A new song's length can come a moment after its name: wait for it (up to 2 seconds) so the
+    // right version's lyrics are found.
+    let pending: { key: string; since: number } | null = null;
     const id = window.setInterval(() => {
       if (busy) return;
       busy = true;
       void readPrecise().then((smp) => {
-        if (!smp || !sameSong(smp.title, titleRef.current)) return;
+        if (!smp) {
+          if (++misses >= 3) { setStatus('offline'); setWhy(preciseProblem); }
+          return;
+        }
+        misses = 0;
+        setStatus('on');
+        setWhy('');
         const t = performance.now();
         clock.current.exact(smp.position + (smp.playing ? (t - smp.at) / 1000 : 0), t, smp.playing);
         setPlaying(smp.playing);
+        if (!smp.title) return;
+        const key = `${smp.title}\n${smp.artist}`;
+        if (key !== songKeyRef.current) {
+          if (!pending || pending.key !== key) pending = { key, since: t };
+          if (smp.duration > 0 || t - pending.since > 2000) { pending = null; onSong(smp.title, smp.artist, smp.duration); }
+        } else if (smp.duration > 0) {
+          clock.current.duration = smp.duration;
+        }
       }).finally(() => { busy = false; });
-    }, 500);
+    }, 300);
     return () => window.clearInterval(id);
-  }, [status]);
+  }, [onSong]);
 
   // Every frame: which line, and how far each of its words has been sung.
   useEffect(() => {
@@ -245,9 +187,7 @@ const DeskLyrics: React.FC = () => {
   const words = line?.words?.length ? line.words : line ? [{ text: line.fullText, startTime: line.startTime, endTime: line.endTime }] : [];
   wordRefs.current = [];
 
-  const message = status === 'approve' ? '请切到 YouTube Music，在弹出的窗口里点“允许”'
-    : status === 'denied' ? '你在 YouTube Music 里点了“拒绝”。关掉桌面歌词再打开，然后点“允许”'
-      : status !== 'on' ? `等待 YouTube Music…（打开它，并开启 API Server 插件）${why ? `　· ${why}` : ''}`
+  const message = status !== 'on' ? `等待 YouTube Music 放歌…${why ? `　· ${why}` : ''}`
         : searching ? `正在找《${title}》的歌词…`
           : !lines.length && title ? `《${title}》没有找到歌词` : '';
   const showLyrics = status === 'on' && playing && sung(line);

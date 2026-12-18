@@ -142,8 +142,8 @@ export class DesktopLink {
         },
         body: body !== undefined ? JSON.stringify(body) : undefined,
       });
-    } catch {
-      throw new DesktopError('offline');
+    } catch (err) {
+      throw new DesktopError('offline', String((err as Error)?.message || err));
     }
     if (r.status === 401) {
       if (auth) { this.token = null; store.set(`desktopToken:${this.port}`, null); }

@@ -4,7 +4,7 @@
 // program only provides the window, the tray icon and the lyricstage:// link that the website's
 // "桌面歌词" button opens. While it runs it is also the 精准时间助手 (timeHelper.js): it hands the
 // website YouTube Music's exact playing position from Windows' media controls.
-const { app, BrowserWindow, Tray, Menu, screen, ipcMain, nativeImage, session } = require('electron');
+const { app, BrowserWindow, Tray, Menu, screen, ipcMain, nativeImage, session, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const timeHelper = require('./timeHelper');
@@ -53,6 +53,7 @@ function buildTrayMenu() {
     { label: win && win.isVisible() ? '隐藏歌词条' : '显示歌词条', click: () => { if (!win) return; if (win.isVisible()) win.hide(); else win.showInactive(); buildTrayMenu(); } },
     { label: '锁定歌词条（鼠标可以穿过去）', type: 'checkbox', checked: locked, click: (item) => setLocked(item.checked) },
     { label: '歌词条放回屏幕下方中间', click: () => { placeDefault(); } },
+    { label: '检查连接', click: () => { void checkConnections(); } },
     { type: 'separator' },
     { label: '退出桌面歌词', click: () => app.quit() },
   ]));
@@ -106,6 +107,32 @@ ipcMain.on('click-through', (e, v) => {
   if (!win || e.sender !== win.webContents) return;
   win.setIgnoreMouseEvents(locked ? true : !!v, { forward: true });
 });
+// The page's requests to programs on this computer (YouTube Music's API Server, the time
+// helper) are made here, by this program, where no browser rule can block them.
+const isLocal = (u) => /^http:\/\/127\.0\.0\.1:\d+\//.test(String(u));
+ipcMain.handle('local-fetch', async (e, req) => {
+  if (!win || e.sender !== win.webContents || !req || !isLocal(req.url)) return { error: 'not allowed' };
+  try {
+    const r = await fetch(req.url, { method: req.method || 'GET', headers: req.headers || {}, body: req.body, signal: AbortSignal.timeout(6000) });
+    return { status: r.status, text: await r.text() };
+  } catch (err) {
+    return { error: String((err && err.cause && err.cause.code) || (err && err.message) || err) };
+  }
+});
+
+async function checkConnections() {
+  const probe = async (url) => {
+    try { const r = await fetch(url, { signal: AbortSignal.timeout(3000) }); return `通（${r.status}）`; } catch (err) { return `不通（${(err && err.cause && err.cause.code) || err.message}）`; }
+  };
+  const ytm = await probe('http://127.0.0.1:26538/api/v1/song');
+  const helper = await probe('http://127.0.0.1:26539/now');
+  dialog.showMessageBox({
+    type: 'info', title: '桌面歌词 · 检查连接',
+    message: `YouTube Music（API Server，端口 26538）：${ytm}\n精准时间助手（端口 26539）：${helper}`,
+    detail: 'YouTube Music 显示“不通（ECONNREFUSED）”：说明它没开，或者没开启 API Server 插件，或者插件用的不是 26538 端口。\n显示“通（401）”或“通（200）”都是正常的。',
+  });
+}
+
 ipcMain.on('lock', (e) => { if (win && e.sender === win.webContents) setLocked(true); });
 ipcMain.on('quit', (e) => { if (win && e.sender === win.webContents) app.quit(); });
 
