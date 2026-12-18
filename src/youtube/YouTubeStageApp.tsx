@@ -23,7 +23,7 @@ import { prefetchLyricStyles } from './prefetchModes';
 import { DesktopClock } from './desktopClock';
 import { preciseProblem, readPrecise, sameSong } from './preciseTime';
 import { findWordLyrics } from './wordLyrics';
-import { findKugouWordLyrics } from './kugouLyrics';
+import { findAnyWords } from './lyricSearch';
 import { findOriginalName } from './originalName';
 import { autoShift, shiftLines } from './alignLyrics';
 import WallPage, { type WallTab } from './WallPage';
@@ -236,7 +236,7 @@ const YouTubeStageApp: React.FC = () => {
     // Word-by-word lyrics first (each word timed to the singing); line-by-line ones otherwise.
     // KuGou first: it knows each version's length, so it does not hand out lyrics timed for a
     // different cut of the song. The AMLL database next.
-    let words = await findKugouWordLyrics(guess.track, guess.artist, dur).catch(() => null);
+    let words = await findAnyWords(guess.track, guess.artist, dur).catch(() => null);
     if (token !== lyricTokenRef.current) return;
     if (!words?.length) words = await findWordLyrics(guess.track, guess.artist, dur).catch(() => null);
     if (token !== lyricTokenRef.current) return;
@@ -246,7 +246,7 @@ const YouTubeStageApp: React.FC = () => {
       original = await findOriginalName(guess.track, guess.artist).catch(() => null);
       if (token !== lyricTokenRef.current) return;
       if (original) {
-        words = await findKugouWordLyrics(original.track, original.artist, dur).catch(() => null)
+        words = await findAnyWords(original.track, original.artist, dur).catch(() => null)
           || await findWordLyrics(original.track, original.artist, dur).catch(() => null);
         if (token !== lyricTokenRef.current) return;
       }
@@ -278,7 +278,7 @@ const YouTubeStageApp: React.FC = () => {
     // amount, which 对时 fixes in two taps.
     const OTHER_VERSION = '这首歌只找到了其他版本的歌词，时间可能整体偏一点：点“对时”，跟着歌声点两下就能对齐';
     for (const n of names) {
-      words = await findKugouWordLyrics(n.track, n.artist, dur, 40).catch(() => null)
+      words = await findAnyWords(n.track, n.artist, dur, 40).catch(() => null)
         || await findWordLyrics(n.track, n.artist, 0).catch(() => null);
       if (token !== lyricTokenRef.current) return;
       if (words?.length) { showWords(words, OTHER_VERSION); return; }

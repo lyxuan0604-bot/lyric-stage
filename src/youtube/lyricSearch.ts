@@ -9,6 +9,17 @@ import { findWordLyrics } from './wordLyrics';
 import { findKugouWordLyrics } from './kugouLyrics';
 import { findOriginalName } from './originalName';
 import { autoShift, shiftLines } from './alignLyrics';
+import { findQQWordLyrics } from './qqLyrics';
+
+// Word-by-word lyrics from KuGou or QQ Music. Like Melos, first only versions within 1.5 seconds of
+// the song playing (the same recording); then, if none, up to `maxOff` seconds.
+export const findAnyWords = async (track: string, artist: string, dur: number, maxOff = 6): Promise<Line[] | null> => {
+  const tight = Math.min(maxOff, 1.5);
+  const kg = (off: number) => findKugouWordLyrics(track, artist, dur, off).catch(() => null);
+  const qq = (off: number) => findQQWordLyrics(track, artist, dur, off).catch(() => null);
+  return await kg(tight) || await qq(tight)
+    || (maxOff > tight ? await kg(maxOff) || await qq(maxOff) : null);
+};
 
 export interface FoundLyrics {
   lines: Line[];
@@ -19,7 +30,7 @@ export interface FoundLyrics {
 export const findSongLyrics = async (title: string, artist: string, dur: number): Promise<FoundLyrics> => {
   const guess = guessTrack(title, artist ? `${artist} - Topic` : '');
   const tryWords = async (n: { track: string; artist: string }, maxOff: number, amllDur: number) =>
-    await findKugouWordLyrics(n.track, n.artist, dur, maxOff).catch(() => null)
+    await findAnyWords(n.track, n.artist, dur, maxOff)
       || await findWordLyrics(n.track, n.artist, amllDur).catch(() => null);
 
   const names: { track: string; artist: string }[] = [guess];
