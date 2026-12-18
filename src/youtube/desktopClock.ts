@@ -69,12 +69,27 @@ export class DesktopClock {
   // these keep coming, the app's whole-second reports are not needed and are ignored.
   private preciseUntil = 0;
   get precise() { return performance.now() < this.preciseUntil; }
+  // Windows' readings wobble a little from one to the next, so they are not chased one by one
+  // (that made the lyrics speed up and slow down all the time): the clock follows the middle of
+  // the last few, leaves small differences alone, and closes bigger ones by running at most 10%
+  // faster or slower, which the eye does not notice.
+  private recent: number[] = [];
   exact(position: number, t: number, playing: boolean) {
     this.preciseUntil = t + 2500;
-    if (playing !== this.playing) this.setPlaying(playing, t);
+    if (playing !== this.playing) { this.setPlaying(playing, t); this.recent = []; }
     const error = position - this.now(t);
-    if (Math.abs(error) > 1.5) this.set(position, t);
-    else if (Math.abs(error) > 0.025) this.steer(error, t);
+    if (Math.abs(error) > 1.5) { this.set(position, t); this.recent = []; return; }
+    this.recent = [...this.recent.slice(-4), error];
+    if (this.recent.length < 3) return;
+    const sorted = [...this.recent].sort((a, b) => a - b);
+    const mid = sorted[Math.floor(sorted.length / 2)];
+    if (Math.abs(mid) < 0.06 || t < this.slewUntil) return;
+    if (!this.playing) { this.rebase(t); this.base += mid; this.recent = []; return; }
+    this.rebase(t);
+    const dev = Math.sign(mid) * Math.min(0.1, Math.max(0.03, Math.abs(mid) * 0.5));
+    this.rate = 1 + dev;
+    this.slewUntil = t + Math.min(4000, (Math.abs(mid) / Math.abs(dev)) * 1000);
+    this.recent = [];
   }
 
   report(position: number, t: number, live: boolean) {
