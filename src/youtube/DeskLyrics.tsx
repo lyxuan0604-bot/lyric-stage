@@ -6,6 +6,7 @@ import type { Line } from '../types';
 import { DesktopClock } from './desktopClock';
 import { DESKTOP_DEFAULT_PORT, DesktopError, DesktopLink, type DesktopEvent, type DesktopSong } from './desktop';
 import { findSongLyrics } from './lyricSearch';
+import { readPrecise, sameSong } from './preciseTime';
 import { extractColors } from '../utils/colorExtractor';
 import './desk.css';
 
@@ -165,6 +166,25 @@ const DeskLyrics: React.FC = () => {
     }, 3000);
     return () => window.clearInterval(id);
   }, [status, onSong]);
+
+  // 精准对时 from this same program's time helper (Windows' media controls, to the millisecond).
+  const titleRef = useRef('');
+  titleRef.current = title;
+  useEffect(() => {
+    if (status !== 'on') return undefined;
+    let busy = false;
+    const id = window.setInterval(() => {
+      if (busy) return;
+      busy = true;
+      void readPrecise().then((smp) => {
+        if (!smp || !sameSong(smp.title, titleRef.current)) return;
+        const t = performance.now();
+        clock.current.exact(smp.position + (smp.playing ? (t - smp.at) / 1000 : 0), t, smp.playing);
+        setPlaying(smp.playing);
+      }).finally(() => { busy = false; });
+    }, 500);
+    return () => window.clearInterval(id);
+  }, [status]);
 
   // Every frame: which line, and how far each of its words has been sung.
   useEffect(() => {

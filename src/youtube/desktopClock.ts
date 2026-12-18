@@ -65,7 +65,20 @@ export class DesktopClock {
   }
 
   // `live`: the report comes from the app's running time updates (not a one-off reading).
+  // An exact position from the 精准时间助手 (Windows' media controls, to the millisecond). While
+  // these keep coming, the app's whole-second reports are not needed and are ignored.
+  private preciseUntil = 0;
+  get precise() { return performance.now() < this.preciseUntil; }
+  exact(position: number, t: number, playing: boolean) {
+    this.preciseUntil = t + 2500;
+    if (playing !== this.playing) this.setPlaying(playing, t);
+    const error = position - this.now(t);
+    if (Math.abs(error) > 1.5) this.set(position, t);
+    else if (Math.abs(error) > 0.025) this.steer(error, t);
+  }
+
   report(position: number, t: number, live: boolean) {
+    if (t < this.preciseUntil) return;
     const whole = Number.isInteger(position);
     const ticked = live && whole && this.lastReport !== null && position === this.lastReport + 1;
     this.lastReport = whole ? position : null;

@@ -21,6 +21,7 @@ import { FLAIR_LABEL, analyseSong, intensityFor, type Flair } from './songMood';
 import FxOverlay from './FxOverlay';
 import { prefetchLyricStyles } from './prefetchModes';
 import { DesktopClock } from './desktopClock';
+import { readPrecise, sameSong } from './preciseTime';
 import { findWordLyrics } from './wordLyrics';
 import { findKugouWordLyrics } from './kugouLyrics';
 import { findOriginalName } from './originalName';
@@ -96,6 +97,8 @@ const YouTubeStageApp: React.FC = () => {
   playingRef.current = playing;
   const [videoId, setVideoId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
+  const titleRef = useRef('');
+  titleRef.current = title;
   const [author, setAuthor] = useState('');
   const [duration, setDuration] = useState(0);
   const [hasPlaylist, setHasPlaylist] = useState(false);
@@ -834,6 +837,33 @@ const YouTubeStageApp: React.FC = () => {
     return () => window.clearInterval(id);
   }, [source, onDesktopSong, diag]);
 
+  // 精准对时: while the 桌面歌词 program runs, take the exact position it reads from Windows.
+  const [precise, setPrecise] = useState(false);
+  useEffect(() => {
+    if (source !== 'desktop') { setPrecise(false); return undefined; }
+    let busy = false;
+    let misses = 0;
+    let wasOn = false;
+    const id = window.setInterval(() => {
+      if (busy) return;
+      busy = true;
+      void readPrecise().then((smp) => {
+        const ok = !!smp && sameSong(smp.title, titleRef.current);
+        if (smp && ok) {
+          misses = 0;
+          const c = desktopClockRef.current;
+          const t = performance.now();
+          c.exact(smp.position + (smp.playing ? (t - smp.at) / 1000 : 0), t, smp.playing);
+          if (smp.playing !== playingRef.current) setPlaying(smp.playing);
+          if (!wasOn) { wasOn = true; setPrecise(true); diag('精准对时：已连上桌面歌词程序'); }
+        } else if (++misses >= 4 && wasOn) {
+          wasOn = false; setPrecise(false); diag('精准对时：断开了，改回普通对时');
+        }
+      }).finally(() => { busy = false; });
+    }, 500);
+    return () => window.clearInterval(id);
+  }, [source, diag]);
+
   // As a wallpaper there is nobody to press "连接": keep trying while the app is closed.
   useEffect(() => {
     if (!WALLPAPER || desktopStatus === 'on' || desktopStatus === 'connecting' || desktopStatus === 'approve') return undefined;
@@ -1225,6 +1255,9 @@ const YouTubeStageApp: React.FC = () => {
       {panel === 'lyrics' && (
         <section className="ls-panel" aria-label="歌词">
           <h2>歌词</h2>
+          <p className="ls-kind">{source === 'desktop' && (precise
+            ? '⏱ 精准对时：开启（桌面歌词程序正在提供精确到毫秒的进度）'
+            : '⏱ 精准对时：未开启。打开“桌面歌词”程序，歌词就能跟得像 Melos 一样准')}</p>
           <p className="ls-kind">
             {lyricKind === 'words' && aligned ? `✦ 逐字歌词，已和其他 ${aligned.refs} 份歌词自动核对${aligned.shift ? `，整体挪了 ${aligned.shift > 0 ? '+' : ''}${aligned.shift.toFixed(2)} 秒` : '，时间一致'}`
               : lyricKind === 'words' ? '✦ 这首歌用的是逐字歌词：每个字都跟着歌声亮起'

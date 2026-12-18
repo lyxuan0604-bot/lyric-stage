@@ -2,10 +2,12 @@
 // A transparent window (not kept on top: other windows may cover it) showing the lyric bar from the 歌词舞台 website
 // (/desk). The page itself connects to the YouTube Music desktop app and finds the lyrics; this
 // program only provides the window, the tray icon and the lyricstage:// link that the website's
-// "桌面歌词" button opens.
+// "桌面歌词" button opens. While it runs it is also the 精准时间助手 (timeHelper.js): it hands the
+// website YouTube Music's exact playing position from Windows' media controls.
 const { app, BrowserWindow, Tray, Menu, screen, ipcMain, nativeImage, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const timeHelper = require('./timeHelper');
 
 const ORIGIN = 'https://lyric-stage-lyxuan0604-bot.vercel.app';
 const PAGE = `${ORIGIN}/desk`;
@@ -107,6 +109,7 @@ ipcMain.on('quit', (e) => { if (win && e.sender === win.webContents) app.quit();
 app.on('second-instance', () => { if (win) { win.showInactive(); win.moveTop(); buildTrayMenu(); } });
 
 app.whenReady().then(() => {
+  timeHelper.start();
   createWindow();
   const icon = nativeImage.createFromPath(path.join(__dirname, 'icon.png')).resize({ width: 16, height: 16 });
   tray = new Tray(icon);
@@ -117,3 +120,4 @@ app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', () => app.quit());
+app.on('will-quit', () => timeHelper.stop());
