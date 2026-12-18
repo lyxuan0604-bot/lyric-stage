@@ -22,7 +22,7 @@ function Say($o) { [Console]::Out.WriteLine(($o | ConvertTo-Json -Compress)); [C
 try {
   Add-Type -AssemblyName System.Runtime.WindowsRuntime
   $asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation` + '`' + String.raw`1' })[0]
-  function Await($op, [Type]$type) { $t = $asTask.MakeGenericMethod($type).Invoke($null, @($op)); $null = $t.Wait(3000); if ($t.IsCompleted) { $t.Result } else { $null } }
+  function Await($op, [Type]$type, $ms = 3000) { $t = $asTask.MakeGenericMethod($type).Invoke($null, @($op)); $null = $t.Wait($ms); if ($t.IsCompleted) { $t.Result } else { $null } }
   $null = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType = WindowsRuntime]
   $null = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties, Windows.Media.Control, ContentType = WindowsRuntime]
   $mgr = Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
@@ -38,8 +38,10 @@ while ($true) {
     else {
       $tl = $s.GetTimelineProperties()
       $pi = $s.GetPlaybackInfo()
-      if ($s.SourceAppUserModelId -ne $metaApp -or ([DateTime]::UtcNow - $metaAt).TotalMilliseconds -gt 1500) {
-        $p = Await ($s.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])
+      # The song's name is asked for at most every 2 seconds and never holds the position up
+      # for more than a moment (the position readings keep coming every 200 ms).
+      if ($s.SourceAppUserModelId -ne $metaApp -or ([DateTime]::UtcNow - $metaAt).TotalMilliseconds -gt 2000) {
+        $p = Await ($s.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties]) 400
         if ($null -ne $p) { $title = $p.Title; $artist = $p.Artist }
         $metaAt = [DateTime]::UtcNow; $metaApp = $s.SourceAppUserModelId
       }

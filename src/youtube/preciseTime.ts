@@ -44,7 +44,8 @@ export const readPrecise = async (): Promise<PreciseSample | null> => {
   if (d?.none) { preciseProblem = '时间助手开着，但 Windows 里没有正在播放的媒体（YouTube Music 在放歌吗？）'; return null; }
   if (!d || typeof d.pos !== 'number' || typeof d.updated !== 'number' || typeof d.now !== 'number') { preciseProblem = '时间助手的回答看不懂'; return null; }
   // The reading is stale if the helper's reader has stopped.
-  if (typeof d.age === 'number' && d.age > 2000) { preciseProblem = '时间助手的读取卡住了（超过 2 秒没更新）'; return null; }
+  // (A reading a moment old is still good: `age` brings it up to now below.)
+  if (typeof d.age === 'number' && d.age > 15000) { preciseProblem = '时间助手的读取卡住了（超过 15 秒没更新）'; return null; }
   preciseProblem = '';
   const playing = String(d.status) === 'Playing';
   // Windows keeps the position as of `updated`; while playing it has moved on since then.

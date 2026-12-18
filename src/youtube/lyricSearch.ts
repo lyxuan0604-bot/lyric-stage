@@ -36,7 +36,7 @@ export const findSongLyrics = async (title: string, artist: string, dur: number)
   const names: { track: string; artist: string }[] = [guess];
   let words = await tryWords(guess, 6, dur);
   if (!words?.length) {
-    const original = await findOriginalName(guess.track, guess.artist).catch(() => null);
+    const original = await findOriginalName(guess.track, guess.artist, dur).catch(() => null);
     if (original) {
       names.push(original);
       words = await tryWords(original, 6, dur);

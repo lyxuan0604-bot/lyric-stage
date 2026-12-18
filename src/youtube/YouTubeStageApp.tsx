@@ -243,7 +243,7 @@ const YouTubeStageApp: React.FC = () => {
     // A Chinese song shown under its English name: look up its original name and try again.
     let original: { track: string; artist: string } | null = null;
     if (!words?.length) {
-      original = await findOriginalName(guess.track, guess.artist).catch(() => null);
+      original = await findOriginalName(guess.track, guess.artist, dur).catch(() => null);
       if (token !== lyricTokenRef.current) return;
       if (original) {
         words = await findAnyWords(original.track, original.artist, dur).catch(() => null)

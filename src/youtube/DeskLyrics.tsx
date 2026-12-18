@@ -120,7 +120,8 @@ const DeskLyrics: React.FC = () => {
       busy = true;
       void readPrecise().then((smp) => {
         if (!smp) {
-          if (++misses >= 3) { setStatus('offline'); setWhy(preciseProblem); }
+          // A missed reading now and then is normal: only about 3 seconds without one counts.
+          if (++misses >= 10) { setStatus('offline'); setWhy(preciseProblem); }
           return;
         }
         misses = 0;
