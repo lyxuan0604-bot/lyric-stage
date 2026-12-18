@@ -18,7 +18,12 @@ let BYPASS = '';
 try { BYPASS = String(require('./bypass.json').secret || ''); } catch { /* no key: public site */ }
 
 // The page talks to YouTube Music on this computer (127.0.0.1); allow that from the website.
-app.commandLine.appendSwitch('disable-features', 'BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessSendPreflights,PrivateNetworkAccessRespectPreflightResults,LocalNetworkAccessChecks');
+app.commandLine.appendSwitch('disable-features', 'BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessSendPreflights,PrivateNetworkAccessRespectPreflightResults,LocalNetworkAccessChecks,CalculateNativeWinOcclusion');
+// Keep the lyric bar drawing even when Windows thinks the window is covered or in the background
+// (it would otherwise pause it, and the lyrics stuck on the first word).
+app.commandLine.appendSwitch('disable-background-timer-throttling');
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 
 if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 // So the website's "桌面歌词" button (lyricstage://open) can start this program.

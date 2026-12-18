@@ -145,7 +145,6 @@ const DeskLyrics: React.FC = () => {
 
   // Every frame: which line, and how far each of its words has been sung.
   useEffect(() => {
-    let frame = 0;
     const tick = () => {
       const t = clock.current.now(performance.now()) - shiftRef.current;
       const ls = linesRef.current;
@@ -162,10 +161,12 @@ const DeskLyrics: React.FC = () => {
           if (el.dataset.state !== state) el.dataset.state = state;
         });
       }
-      frame = requestAnimationFrame(tick);
     };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
+    // A plain timer, about 30 times a second: Windows can pause a transparent window's
+    // animation frames when it thinks the window is covered, which froze the words.
+    tick();
+    const id = window.setInterval(tick, 33);
+    return () => window.clearInterval(id);
   }, []);
 
   // When the line changes, let the old one float away.
